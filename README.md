@@ -58,6 +58,20 @@ docs/       results (metrics + plots), demo script, report material
 tests/      pytest: risk logic, alert dedup, routing, offline-sync idempotency, API flow
 ```
 
+## Live predictions
+
+When the laptop is online, the server pulls fresh rain, soil moisture and a 3-day forecast from Open-Meteo every
+3 hours (no API key) and recomputes risk + alerts. The header chip shows the data source and age
+(`LIVE · updated 2 h ago`, `STALE`, `ERA5 · data to …`, `OFFLINE PROXY`). Officers can force a refresh in
+Simulate → "Refresh live data now". Offline, the last good data is used and clearly labelled.
+Settings: `LEWS_LIVE=0` disables refresh; `LEWS_LIVE_REFRESH_MIN` sets the interval.
+
+## Exports and API docs
+
+System tab → Downloads: risk grids (GeoJSON/CSV), districts, village priority, blocked roads - every file records
+whether a simulation was active. The full API list is generated from code: [docs/api/endpoints.md](docs/api/endpoints.md)
+(`.venv\Scripts\python scripts\export_openapi.py`). Overall documentation: [docs/PROJECT_DOCUMENTATION.md](docs/PROJECT_DOCUMENTATION.md).
+
 ## Generic sensor ingestion
 
 ```http

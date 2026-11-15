@@ -18,7 +18,7 @@
 | 14 | Projector resolution too small | layout | Browser zoom 90 %; the UI is responsive down to phone width |
 
 ## 60-second pre-flight
-1. `.\make test` → 13 passed.
+1. `.\make test` → 23 passed.
 2. `.\make seed` → `.\make demo`.
 3. http://localhost:8000 → System tab: api / database / engine / road network / susceptibility model / frontend built / basemap layers / scheduler all ✔.
 4. Simulate NH10 Teesta valley 150 × 3 → Kalimpong + Darjeeling High alerts appear → **Reset demo**.

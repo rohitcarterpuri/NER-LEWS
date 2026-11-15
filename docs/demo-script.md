@@ -21,6 +21,15 @@ Point at: dark blue = high susceptibility (Indo-Burman ranges, Sikkim, Meghalaya
 > "We validated honestly with **spatial block cross-validation**: ROC-AUC **0.82** vs 0.78 for logistic regression
 > and 0.62 for slope alone. Random CV would have claimed 0.86 - that is leakage, so we don't report it as our score."
 
+### 1b. It is live (20 s)
+*Point at the header chip* (`LIVE · updated … ago`) *→ toggle **+3 day forecast**.*
+
+> "When online, the system pulls fresh rain and a 3-day forecast every 3 hours, with no API key, and recomputes risk.
+> This chip always tells you how old the data is - offline it says so."
+
+(If the chip shows `ERA5` / `STALE`, say: "the free weather API is rate-limited today, so it is showing the last
+good data and labelling its age." Do not claim live data.)
+
 ### 2. Drill into the Sikkim pilot (30 s)
 *Toggle **Risk now** → click **Sikkim pilot**.*
 
@@ -39,7 +48,8 @@ Point at: dark blue = high susceptibility (Indo-Burman ranges, Sikkim, Meghalaya
 
 > "This is a simulated cloudburst over the NH10 Teesta valley - clearly labelled SIMULATED everywhere."
 
-Point at: red/orange cells appear; top bar shows **SIMULATED DATA**; snackbar "2 new alert(s)".
+Point at: red/orange cells appear; top bar shows **SIMULATED DATA**; alerts **pop up instantly** (server push) - click
+"Notify me" beforehand to also get a desktop notification.
 *Overview tab* → High alerts for **Kalimpong** and **Darjeeling**.
 
 *Click **Run simulation** again (same values)* → snackbar shows no new alerts.
@@ -68,6 +78,10 @@ Point at: red/orange cells appear; top bar shows **SIMULATED DATA**; snackbar "2
 > "Who needs help first? Priority = max(landslide risk, loss of road access) × population × hospital remoteness.
 > Teesta Bazaar and Melli top the list - not because the slope above them failed, but because they lost
 > two-thirds more travel distance. Population is from OSM, estimated where missing (marked *)."
+
+### 6b. Export for GIS (15 s)
+*System tab → Downloads → "Risk grid Sikkim (GeoJSON)".*
+> "Officials can take the current risk picture straight into QGIS or Excel; every file says whether it was simulated."
 
 ### 7. Offline field report → sync → approval (60 s)
 *Log out → log in as **citizen**. Report tab → toggle **Force offline** (or DevTools → Network → Offline).*
