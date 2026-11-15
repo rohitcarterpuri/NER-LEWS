@@ -126,7 +126,7 @@ export default function App() {
 
         <Box sx={{ flex: 1, display: 'flex', flexDirection: mobile ? 'column' : 'row', minHeight: 0 }}>
           <Box sx={{ position: 'relative', flex: mobile ? '0 0 48vh' : 1, minHeight: 0 }}>
-            <MapView riskN={riskN} riskS={riskS} mode={mode} roads={roads} hubs={hubs} reports={approved} events={events}
+            <MapView riskN={riskN} riskS={riskS} mode={mode} roads={roads} hubs={hubs} reports={approved} events={events} villages={priority?.rows || []}
               onCellClick={(id) => setCell(id)} flyTo={flyTo} onlineBasemap={onlineBasemap} selectedCell={cell}
               pickMode={!!pick} onPick={(lo, la) => { pick?.(lo, la); setPick(null) }} />
             <Box sx={{ position: 'absolute', top: 8, left: 8, display: 'flex', gap: 1, flexWrap: 'wrap', maxWidth: 'calc(100% - 60px)' }}>
@@ -179,6 +179,7 @@ function Legend({ mode, onlineBasemap, setOnlineBasemap, mobile }: { mode: strin
       <Box sx={{ mt: 0.5, display: 'flex', alignItems: 'center', gap: 0.75 }}><Box sx={{ width: 14, borderTop: '3px dashed #d03b3b' }} />blocked road</Box>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}><Box sx={{ width: 14, borderTop: '3px solid #2a78d6' }} />alternate route</Box>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}><Box sx={{ width: 9, height: 9, border: '2px solid #6250d6', borderRadius: '50%' }} />NASA GLC event (Sikkim)</Box>
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}><Box sx={{ width: 9, height: 9, border: '2.5px solid #d03b3b', borderRadius: '50%' }} />priority settlement</Box>
       <label style={{ display: 'block', marginTop: 4, cursor: 'pointer' }}><input type="checkbox" checked={onlineBasemap} onChange={e => setOnlineBasemap(e.target.checked)} /> online OSM basemap</label>
     </Box>
   )

@@ -8,5 +8,5 @@ train: ; $(PY) ml/train_susceptibility.py
 backtest: ; $(PY) ml/backtest.py
 build: ; cd frontend && npm run build
 seed: ; $(PY) -m backend.app.seed_cli
-demo: ; test -f frontend/dist/index.html || $(MAKE) build; LEWS_TICK_S=60 $(PY) -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
+demo: ; test -f frontend/dist/index.html || $(MAKE) build; LEWS_TICK_S=60 $(PY) -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
 test: ; $(PY) -m pytest -q tests

@@ -15,6 +15,7 @@ echo   backtest  calibrate trigger thresholds + Sikkim backtest
 echo   build     build the frontend PWA (frontend/dist)
 echo   seed      reset the SQLite DB and seed demo users/subscribers
 echo   demo      run everything offline on http://localhost:8000
+echo   demo-lan  same, but reachable from a phone on the same Wi-Fi
 echo   test      run pytest
 goto :eof
 
@@ -59,6 +60,14 @@ set LEWS_TICK_S=60
 echo.
 echo   NER Landslide EWS  ->  open http://localhost:8000   (Ctrl+C to stop)
 echo.
+%PY% -X utf8 -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
+goto :eof
+
+:demo-lan
+REM Same as demo but reachable from a phone on the same Wi-Fi (Windows may ask for firewall permission once)
+if not exist frontend\dist\index.html call :build
+set LEWS_TICK_S=60
+ipconfig | findstr /i "IPv4"
 %PY% -X utf8 -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
 goto :eof
 

@@ -17,7 +17,7 @@ Open PowerShell in this folder:
 Log in with a seeded demo account: `admin / admin123`, `officer / officer123`, `citizen / citizen123`.
 Click the book icon (top right) for the guided walkthrough. Full talk track: [docs/demo-script.md](docs/demo-script.md).
 
-Other targets: `.\make seed` (reset DB), `.\make test`, `.\make train`, `.\make backtest`, `.\make build`, `.\make data`.
+Other targets: `.\make demo-lan` (phone on the same Wi-Fi; allow the Windows firewall prompt once), `.\make seed` (reset DB), `.\make test`, `.\make train`, `.\make backtest`, `.\make build`, `.\make data`.
 
 ## First-time setup (needs internet once)
 
