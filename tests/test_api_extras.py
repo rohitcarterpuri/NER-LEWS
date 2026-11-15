@@ -64,6 +64,8 @@ def test_point_and_events(client):
     p = client.get("/api/point?lat=27.33&lon=88.61&lang=hi").json()
     assert p["inside"] and p["cell_id"].startswith("S_") and p["district"] == "Gangtok"
     assert client.get("/api/point?lat=20.0&lon=78.0").json()["inside"] is False
+    bt = client.get("/api/backtest-events")
+    assert bt.status_code == 200 and len(bt.json()) > 100 and any(e["hit"] for e in bt.json())
     ev = client.get("/api/events").json()
     assert len(ev["events"]) > 400 and {"date", "lat", "lon", "title"} <= set(ev["events"][0])
 

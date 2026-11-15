@@ -22,7 +22,8 @@ export default defineConfig({
         runtimeCaching: [
           { urlPattern: ({ url }) => url.pathname.startsWith('/data/'), handler: 'CacheFirst',
             options: { cacheName: 'basemap', expiration: { maxEntries: 60 } } },
-          { urlPattern: ({ url, request }) => url.pathname.startsWith('/api/') && request.method === 'GET', handler: 'NetworkFirst',
+          { urlPattern: ({ url, request }) => url.pathname.startsWith('/api/') && request.method === 'GET'
+            && !url.pathname.endsWith('/stream') && !url.pathname.startsWith('/api/export/'), handler: 'NetworkFirst',
             options: { cacheName: 'api', networkTimeoutSeconds: 4, expiration: { maxEntries: 200 } } },
         ],
       },

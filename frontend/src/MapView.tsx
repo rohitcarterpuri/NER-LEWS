@@ -12,7 +12,7 @@ export type Hub = { hub: string; status: string; lon: number; lat: number; base_
 
 type Props = {
   riskN: RiskArr; riskS: RiskArr; mode: 'risk' | 'susceptibility' | 'forecast'
-  roads: any; hubs: Hub[]; reports: any[]; events: any[]; villages: any[]
+  roads: any; hubs: Hub[]; reports: any[]; events: any[]; villages: any[]; glc: any[]
   onCellClick: (cellId: string) => void; flyTo: { center: [number, number]; zoom: number; key: number } | null
   onlineBasemap: boolean; pickMode: boolean; onPick: (lon: number, lat: number) => void
   selectedCell: string | null
@@ -78,6 +78,10 @@ export default function MapView(p: Props) {
       m.addSource('routes', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } })
       m.addLayer({ id: 'route-base', type: 'line', source: 'routes', filter: ['==', ['get', 'kind'], 'base'], paint: { 'line-color': '#0b0b0b', 'line-width': 2, 'line-dasharray': [2, 2], 'line-opacity': 0.6 } })
       m.addLayer({ id: 'route-alt', type: 'line', source: 'routes', filter: ['==', ['get', 'kind'], 'alt'], paint: { 'line-color': '#2a78d6', 'line-width': 4, 'line-opacity': 0.9 } })
+      m.addSource('glc', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } })
+      m.addLayer({ id: 'glc', type: 'circle', source: 'glc', paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, 2.5, 10, 6], 'circle-color': '#6250d6', 'circle-opacity': 0.75,
+        'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1 } })
       m.addSource('events', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } })
       m.addLayer({ id: 'events', type: 'circle', source: 'events', minzoom: 5, paint: { 'circle-radius': 3.5, 'circle-color': '#ffffff', 'circle-stroke-color': '#6250d6', 'circle-stroke-width': 1.5 } })
       m.addSource('villages', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } })
@@ -105,7 +109,14 @@ export default function MapView(p: Props) {
     for (const l of ['grid-S', 'grid-N']) m.on('mouseleave', l, () => { popup.remove(); m.getCanvas().style.cursor = '' })
     m.on('click', (e: any) => {
       if (latest.current.pickMode) { latest.current.onPick(e.lngLat.lng, e.lngLat.lat); return }
-      const fs = m.queryRenderedFeatures(e.point, { layers: ['reports', 'villages', 'grid-S', 'grid-N'].filter(l => m.getLayer(l)) })
+      const fs = m.queryRenderedFeatures(e.point, { layers: ['reports', 'villages', 'glc', 'grid-S', 'grid-N'].filter(l => m.getLayer(l)) })
+      const gl = fs.find((f: any) => f.layer.id === 'glc')
+      if (gl) {
+        const g: any = gl.properties
+        const src = typeof g.source === 'string' && /^https?:\/\//.test(g.source) ? `<br/><a href="${esc(g.source)}" target="_blank" rel="noopener noreferrer">source</a>` : ''
+        new maplibregl.Popup().setLngLat(e.lngLat).setHTML(`<b>${esc(g.date)}</b> ${esc(g.title)}<br/>${esc(g.state)} · trigger ${esc(g.trigger)} · size ${esc(g.size)} · location ±${esc(g.accuracy)}${g.fatalities ? ' · deaths ' + esc(g.fatalities) : ''}${src}<br/><span style="color:#898781">NASA Global Landslide Catalog</span>`).addTo(m)
+        return
+      }
       const vil = fs.find((f: any) => f.layer.id === 'villages')
       if (vil) {
         const v: any = vil.properties
@@ -150,6 +161,7 @@ export default function MapView(p: Props) {
     ;(m.getSource('routes') as GeoJSONSource).setData({ type: 'FeatureCollection', features: rf } as any)
     ;(m.getSource('reports') as GeoJSONSource).setData({ type: 'FeatureCollection', features: p.reports.map(r => ({ type: 'Feature', properties: r, geometry: { type: 'Point', coordinates: [r.lon, r.lat] } })) } as any)
     ;(m.getSource('villages') as GeoJSONSource).setData({ type: 'FeatureCollection', features: p.villages.filter(v => v.priority > 0).map((v, i) => ({ type: 'Feature', properties: { ...v, rank: i + 1 }, geometry: { type: 'Point', coordinates: [v.lon, v.lat] } })) } as any)
+    ;(m.getSource('glc') as GeoJSONSource).setData({ type: 'FeatureCollection', features: p.glc.map(r => ({ type: 'Feature', properties: r, geometry: { type: 'Point', coordinates: [r.lon, r.lat] } })) } as any)
     ;(m.getSource('events') as GeoJSONSource).setData({ type: 'FeatureCollection', features: p.events.map(r => ({ type: 'Feature', properties: r, geometry: { type: 'Point', coordinates: [r.lon, r.lat] } })) } as any)
     markers.current.forEach(mk => mk.remove())
     markers.current = p.hubs.map(h => {
@@ -164,7 +176,7 @@ export default function MapView(p: Props) {
     m.getCanvas().style.cursor = p.pickMode ? 'crosshair' : ''
   }
 
-  useEffect(applyAll, [p.riskN, p.riskS, p.mode, p.roads, p.hubs, p.reports, p.events, p.villages, p.onlineBasemap, p.selectedCell, p.pickMode])
+  useEffect(applyAll, [p.riskN, p.riskS, p.mode, p.roads, p.hubs, p.reports, p.events, p.villages, p.glc, p.onlineBasemap, p.selectedCell, p.pickMode])
   useEffect(() => { if (p.flyTo && map.current) map.current.flyTo({ center: p.flyTo.center, zoom: p.flyTo.zoom, duration: 1800 }) }, [p.flyTo?.key])
 
   return <div ref={ref} style={{ position: 'absolute', inset: 0 }} />

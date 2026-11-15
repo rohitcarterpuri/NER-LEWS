@@ -330,7 +330,10 @@ def risk_at_point(lat: float, lon: float, lang: str = "en"):
 @app.get("/api/backtest-events")
 def backtest_events():
     f = PROC / "backtest_events.json"
-    return json.loads(f.read_text()) if f.exists() else []
+    if not f.exists():
+        return []
+    clean = lambda v: None if isinstance(v, float) and v != v else v      # NaN (e.g. missing source link) -> null
+    return [{k: clean(v) for k, v in e.items()} for e in json.loads(f.read_text())]
 
 
 # ------------------------------------------------------------------ alerts

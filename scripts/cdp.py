@@ -34,10 +34,12 @@ async def run(url, out, wait, scripts, w=1440, h=900, offline_steps=()):
                         return m.get("result", m.get("error"))
                     if m.get("method") == "Runtime.consoleAPICalled":
                         print("console:", " ".join(str(a.get("value", a.get("description", ""))) for a in m["params"]["args"])[:300])
+                    if m.get("method") == "Log.entryAdded" and m["params"]["entry"]["level"] in ("error", "warning"):
+                        print("LOG:", m["params"]["entry"]["text"][:300])
                     if m.get("method") == "Runtime.exceptionThrown":
                         print("EXCEPTION:", m["params"]["exceptionDetails"].get("exception", {}).get("description", "")[:300])
 
-            await call("Runtime.enable"); await call("Page.enable"); await call("Network.enable")
+            await call("Runtime.enable"); await call("Page.enable"); await call("Network.enable"); await call("Log.enable")
             await call("Emulation.setDeviceMetricsOverride", width=w, height=h, deviceScaleFactor=1, mobile=w < 600)
             await call("Page.navigate", url=url)
             await asyncio.sleep(wait)

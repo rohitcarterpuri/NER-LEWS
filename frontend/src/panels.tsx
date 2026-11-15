@@ -7,6 +7,7 @@ import type { Ctx } from './App'
 import { api, LEVELS, LEVEL_COLORS, queueReport, listQueue, syncQueue, compressImage, uuid } from './api'
 import type { QueuedReport } from './api'
 import { t } from './i18n'
+import { LineChart, Line, XAxis, YAxis, Tooltip as RTooltip, ResponsiveContainer, CartesianGrid } from 'recharts'
 
 export const LevelChip = ({ l, small = true }: { l: number; small?: boolean }) =>
   <Chip size={small ? 'small' : 'medium'} label={LEVELS[l]} sx={{ bgcolor: LEVEL_COLORS[l], color: l === 1 ? '#0b0b0b' : '#fff', fontWeight: 600, minWidth: 74 }} />
@@ -26,6 +27,7 @@ const needRole = (ctx: Ctx, role: 'citizen' | 'officer' | 'admin') => {
 // ------------------------------------------------------------------ Overview
 export function OverviewPanel({ ctx }: { ctx: Ctx }) {
   const s = ctx.meta?.summary
+  const [sel, setSel] = useState<string | null>(null)
   if (!s) return <LinearProgress />
   const tiles = (g: 'N' | 'S', label: string) => (
     <Box sx={{ flex: 1 }}>
@@ -40,6 +42,7 @@ export function OverviewPanel({ ctx }: { ctx: Ctx }) {
     </Box>)
   const hot = ctx.districts.filter(d => d.level >= 1).slice(0, 12)
   return (<>
+    <MyLocation ctx={ctx} />
     <Section title="Cells by risk level">
       <Stack spacing={1}>{tiles('N', 'NER grid (0.05°, ' + s.level_counts.N.reduce((a: number, b: number) => a + b, 0) + ' cells)')}{tiles('S', 'Sikkim pilot grid (0.02°)')}</Stack>
       <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.75 }}>
@@ -51,23 +54,74 @@ export function OverviewPanel({ ctx }: { ctx: Ctx }) {
       {hot.length === 0 ? <Typography variant="body2" color="text.secondary">All districts Low.</Typography> :
         <Table size="small"><TableHead><TableRow><TableCell>District</TableCell><TableCell>Level</TableCell><TableCell align="right">High+ cells</TableCell><TableCell>+3d</TableCell></TableRow></TableHead>
           <TableBody>{hot.map(d => (
-            <TableRow key={d.district} hover sx={{ cursor: 'pointer' }} onClick={() => ctx.fly([d.lon, d.lat], d.grid === 'S' ? 9.5 : 8)}>
+            <TableRow key={d.district} hover selected={sel === d.district} sx={{ cursor: 'pointer' }} onClick={() => { setSel(d.district); ctx.fly([d.lon, d.lat], d.grid === 'S' ? 9.5 : 8) }}>
               <TableCell>{d.district}<Typography variant="caption" color="text.secondary" component="div">{d.state}</Typography></TableCell>
               <TableCell><LevelChip l={d.level} /></TableCell>
               <TableCell align="right">{d.n_high}/{d.n_cells}</TableCell>
               <TableCell>{d.projected_level == null ? '–' : LEVELS[d.projected_level]}</TableCell>
             </TableRow>))}</TableBody></Table>}
+      {sel && <DistrictTrend name={sel} />}
     </Section>
     <AlertFeed ctx={ctx} />
   </>)
 }
 
-export function AlertFeed({ ctx }: { ctx: Ctx }) {
+function MyLocation({ ctx }: { ctx: Ctx }) {
+  const [res, setRes] = useState<any>(null)
+  const check = async (lat: number, lon: number) => {
+    try { setRes(await api(`/api/point?lat=${lat}&lon=${lon}&lang=${ctx.lang}`)); ctx.fly([lon, lat], 10) } catch (e: any) { ctx.notify(e.message, 'error') }
+  }
+  const gps = () => navigator.geolocation ? navigator.geolocation.getCurrentPosition(
+    p => check(p.coords.latitude, p.coords.longitude),
+    () => { ctx.notify('GPS unavailable - pick your location on the map', 'warning'); ctx.startPick((lo, la) => check(la, lo)) },
+    { timeout: 8000 }) : ctx.startPick((lo, la) => check(la, lo))
   return (
-    <Section title={t('alerts', ctx.lang) + ` (${t('alert_lang', ctx.lang)}: ${ctx.lang})`}>
-      {ctx.alerts.length === 0 && <Typography variant="body2" color="text.secondary">{t('no_alerts', ctx.lang)}</Typography>}
+    <Card variant="outlined" sx={{ mb: 2 }}><CardContent sx={{ p: 1.25, '&:last-child': { pb: 1.25 } }}>
+      <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+        <Typography variant="subtitle2" sx={{ fontWeight: 700, flex: 1 }}>Is my location at risk?</Typography>
+        <Button size="small" variant="outlined" onClick={gps}>Use GPS</Button>
+        <Button size="small" onClick={() => ctx.startPick((lo, la) => check(la, lo))}>Pick on map</Button>
+      </Stack>
+      {res && (res.inside ? <Box sx={{ mt: 1 }}>
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}><LevelChip l={res.level} /><Typography variant="body2">{res.district}, {res.state} · susceptibility {res.susceptibility_class}</Typography></Stack>
+        <Typography variant="body2" sx={{ mt: 0.5 }}>{res.advice}</Typography>
+        {res.simulated && <Typography variant="caption" sx={{ color: '#d03b3b' }}>Includes SIMULATED rainfall.</Typography>}
+      </Box> : <Typography variant="body2" sx={{ mt: 1 }}>{res.message}</Typography>)}
+    </CardContent></Card>)
+}
+
+function DistrictTrend({ name }: { name: string }) {
+  const [rows, setRows] = useState<any[] | null>(null)
+  useEffect(() => { setRows(null); api(`/api/districts/${encodeURIComponent(name)}/history?days=7`).then(r => setRows(r.rows)).catch(() => setRows([])) }, [name])
+  if (rows === null) return <LinearProgress sx={{ mt: 1 }} />
+  if (rows.length < 2) return <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 1 }}>{name}: risk history builds up with each live data refresh (every 3 h); {rows.length} point(s) so far.</Typography>
+  const data = rows.map(r => ({ t: r.ts.slice(5, 16).replace('T', ' '), level: r.level }))
+  return (<Box sx={{ mt: 1 }}>
+    <Typography variant="caption" sx={{ fontWeight: 700 }}>{name}: district level, last 7 days (live refreshes only)</Typography>
+    <Box sx={{ height: 120 }}><ResponsiveContainer>
+      <LineChart data={data} margin={{ top: 4, right: 8, left: -20, bottom: 0 }}>
+        <CartesianGrid stroke="#e1e0d9" vertical={false} />
+        <XAxis dataKey="t" tick={{ fontSize: 10, fill: '#898781' }} minTickGap={24} />
+        <YAxis domain={[0, 3]} ticks={[0, 1, 2, 3]} tickFormatter={(v: number) => LEVELS[v]} tick={{ fontSize: 10, fill: '#898781' }} width={70} />
+        <RTooltip formatter={(v: any) => [LEVELS[v], 'level']} />
+        <Line type="stepAfter" dataKey="level" stroke="#2a78d6" strokeWidth={2} dot={{ r: 3 }} />
+      </LineChart></ResponsiveContainer></Box>
+  </Box>)
+}
+
+export function AlertFeed({ ctx }: { ctx: Ctx }) {
+  const [filter, setFilter] = useState<'active' | 'all'>('active')
+  const shown = ctx.alerts.filter(a => filter === 'all' || a.status === 'active' || a.status === 'acknowledged')
+  const canNotify = typeof window !== 'undefined' && 'Notification' in window
+  return (
+    <Section title={t('alerts', ctx.lang) + ` (${t('alert_lang', ctx.lang)}: ${ctx.lang})`} right={<Stack direction="row" spacing={0.5}>
+      <Chip size="small" label="Active" color={filter === 'active' ? 'primary' : 'default'} onClick={() => setFilter('active')} />
+      <Chip size="small" label="All" color={filter === 'all' ? 'primary' : 'default'} onClick={() => setFilter('all')} />
+      {canNotify && Notification.permission === 'default' && <Chip size="small" variant="outlined" label="Notify me" onClick={() => Notification.requestPermission().then(() => ctx.refresh())} />}
+    </Stack>}>
+      {shown.length === 0 && <Typography variant="body2" color="text.secondary">{t('no_alerts', ctx.lang)}</Typography>}
       <Stack spacing={1}>
-        {ctx.alerts.slice(0, 15).map(a => (
+        {shown.slice(0, 15).map(a => (
           <Card key={a.id} variant="outlined" sx={{ borderLeft: `5px solid ${a.kind === 'clear' ? '#0ca30c' : LEVEL_COLORS[a.level]}` }}>
             <CardContent sx={{ p: 1, '&:last-child': { pb: 1 } }}>
               <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center', mb: 0.5, flexWrap: 'wrap' }}>
@@ -78,8 +132,9 @@ export function AlertFeed({ ctx }: { ctx: Ctx }) {
               </Stack>
               <Typography variant="body2">{a.messages[ctx.lang] || a.messages.en}</Typography>
               <Stack direction="row" sx={{ mt: 0.5, alignItems: 'center' }}>
-                <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>{a.acknowledged_by ? `Acknowledged by ${a.acknowledged_by}` : 'Not acknowledged'}</Typography>
-                {!a.acknowledged_by && needRole(ctx, 'officer') && <Button size="small" onClick={async () => { await api(`/api/alerts/${a.id}/ack`, { method: 'POST' }); ctx.refresh() }}>Acknowledge</Button>}
+                <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>{a.resolved_by ? `Resolved by ${a.resolved_by}` : a.acknowledged_by ? `Acknowledged by ${a.acknowledged_by}` : a.kind === 'clear' ? 'Information' : 'Not acknowledged'}</Typography>
+                {!a.acknowledged_by && a.kind !== 'clear' && needRole(ctx, 'officer') && <Button size="small" onClick={async () => { await api(`/api/alerts/${a.id}/ack`, { method: 'POST' }); ctx.refresh() }}>Acknowledge</Button>}
+                {!a.resolved_by && a.kind !== 'clear' && needRole(ctx, 'admin') && <Button size="small" color="success" onClick={async () => { await api(`/api/alerts/${a.id}/resolve`, { method: 'POST' }); ctx.refresh() }}>Resolve</Button>}
               </Stack>
             </CardContent>
           </Card>))}
@@ -131,6 +186,14 @@ export function SimulatePanel({ ctx }: { ctx: Ctx }) {
         </Stack>
         {busy && <LinearProgress />}
       </Stack>
+    </Section>
+    <Divider sx={{ my: 1.5 }} />
+    <Section title="Live data (Open-Meteo, refreshed every 3 h when online)">
+      <Typography variant="body2" sx={{ mb: 1 }}>
+        {ctx.meta?.summary?.scenario?.fetched_at ? <>Last fetched {ctx.meta.summary.scenario.fetched_at.replace('T', ' ')}; data up to {ctx.meta.summary.scenario.as_of}.</> : 'No live data cached yet.'}
+        {ctx.health?.live_data?.last_result && !ctx.health.live_data.last_result.ok && <> Last attempt failed: {String(ctx.health.live_data.last_result.error).slice(0, 80)}</>}
+      </Typography>
+      <Button variant="outlined" disabled={!can || busy} onClick={() => run(() => api('/api/live/refresh', { method: 'POST' }), 'Live data refreshed')}>Refresh live data now (~3-4 min)</Button>
     </Section>
     <Divider sx={{ my: 1.5 }} />
     <Section title="Replay a historical date (real IMD rainfall)">
@@ -301,6 +364,15 @@ export function SystemPanel({ ctx }: { ctx: Ctx }) {
       {outbox.length === 0 ? <Typography variant="caption">empty</Typography> : outbox.map(o => <Typography key={o.id} variant="caption" component="div" sx={{ borderBottom: '1px solid #eee', py: 0.25 }}>{o.recipient} [{o.lang}] {o.status}: {o.body}</Typography>)}
       <Typography variant="caption" color="text.secondary">DEMO subscribers with fake numbers. Real SMS only if TWILIO_* env vars are set.</Typography>
     </Section>}
+    <Section title="Downloads (GIS / spreadsheet)">
+      <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 1 }}>
+        {[['/api/export/risk.geojson?grid=N', 'Risk grid NER (GeoJSON)'], ['/api/export/risk.geojson?grid=S', 'Risk grid Sikkim (GeoJSON)'],
+          ['/api/export/risk.csv?grid=N&min_level=1', 'Elevated cells (CSV)'], ['/api/export/districts.csv', 'Districts (CSV)'],
+          ['/api/export/villages.csv', 'Village priority (CSV)'], ['/api/roads.geojson?min_level=2', 'Blocked roads (GeoJSON)']].map(([href, label]) =>
+          <Button key={href} size="small" variant="outlined" href={href} download>{label}</Button>)}
+      </Stack>
+      <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.5 }}>Every file records the scenario, time and a SIMULATED flag. Open GeoJSON in QGIS / geojson.io, CSV in Excel.</Typography>
+    </Section>
     {needRole(ctx, 'admin') && <Section title="Demo controls">
       <Button color="error" variant="outlined" onClick={async () => { await api('/api/demo/reset', { method: 'POST' }); ctx.notify('Demo reset: alerts, reports and simulation cleared', 'success'); ctx.refresh() }}>Reset demo</Button>
     </Section>}

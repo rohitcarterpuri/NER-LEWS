@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AppBar, Toolbar, Typography, Box, Tabs, Tab, Chip, Select, MenuItem, Button, IconButton, Dialog, DialogTitle,
   DialogContent, TextField, Stack, ToggleButtonGroup, ToggleButton, Drawer, Alert as MuiAlert, Snackbar, useMediaQuery, Tooltip,
@@ -48,6 +48,8 @@ export default function App() {
   const [reports, setReports] = useState<any[]>([])
   const [health, setHealth] = useState<any>(null)
   const [events, setEvents] = useState<any[]>([])
+  const [glc, setGlc] = useState<any[]>([])
+  const [showGlc, setShowGlc] = useState(false)
   const [mode, setMode] = useState<'risk' | 'susceptibility' | 'forecast'>((qs.get('mode') as any) || 'risk')
   const [flyTo, setFlyTo] = useState<{ center: [number, number]; zoom: number; key: number } | null>(null)
   const [cell, setCell] = useState<string | null>(qs.get('cell'))
@@ -79,6 +81,7 @@ export default function App() {
     if (getToken()) api('/api/auth/me').then(u => u.username ? setUser(u) : setToken(null)).catch(() => { })
     refresh()
     api('/api/backtest-events').then(setEvents).catch(() => { })
+    api('/api/events').then(r => setGlc(r.events)).catch(() => { })
     const iv = setInterval(refresh, 20000)
     const on = () => { setOnline(navigator.onLine); if (navigator.onLine) syncQueue().then(r => { if (r.sent) { notify(`Synced ${r.sent} queued report(s)`, 'success'); setQueueVersion(v => v + 1); refresh() } }) }
     window.addEventListener('online', on); window.addEventListener('offline', on); on()
@@ -86,6 +89,25 @@ export default function App() {
   }, [refresh, notify])
 
   useEffect(() => { try { localStorage.setItem('lews_lang', lang) } catch { /* ignore */ } }, [lang])
+
+  // Instant alert push (Server-Sent Events). EventSource reconnects by itself; 20 s polling stays as fallback.
+  const langRef = useRef(lang); langRef.current = lang
+  useEffect(() => {
+    if (typeof EventSource === 'undefined') return
+    const es = new EventSource('/api/alerts/stream')
+    es.addEventListener('alert', (ev: MessageEvent) => {
+      try {
+        const a = JSON.parse(ev.data)
+        setAlerts(prev => prev.some(x => x.id === a.id) ? prev : [a, ...prev].slice(0, 60))
+        const msg = a.messages?.[langRef.current] || a.messages?.en || ''
+        setSnack({ m: (a.simulated ? '[SIMULATED] ' : '') + msg, sev: a.kind === 'clear' ? 'success' : a.level >= 3 ? 'error' : 'warning' })
+        if ('Notification' in window && Notification.permission === 'granted' && a.kind !== 'clear')
+          new Notification(`Landslide ${a.level_name} - ${a.district}`, { body: msg, tag: `lews-${a.id}` })
+        refresh()
+      } catch { /* malformed event */ }
+    })
+    return () => es.close()
+  }, [refresh])
 
   const ctx: Ctx = {
     lang, user, meta, districts, alerts, conn, priority, reports, health, refresh, notify, events,
@@ -113,7 +135,8 @@ export default function App() {
           <Toolbar variant="dense" sx={{ gap: 1, flexWrap: 'wrap', py: 0.5 }}>
             <Typography variant="subtitle1" sx={{ fontWeight: 700, flexGrow: 1, minWidth: 160 }}>{t('title', lang)}</Typography>
             {simulated && <Chip size="small" label={t('simulated', lang) + ' DATA'} sx={{ bgcolor: '#d03b3b', color: '#fff', fontWeight: 700 }} />}
-            {scen && <Tooltip title={scen.rain_source}><Chip size="small" label={scen.mode === 'replay' ? `REPLAY ${scen.as_of}` : scen.mode === 'live' ? 'LIVE (ERA5)' : 'OFFLINE PROXY'} sx={{ bgcolor: '#fcfcfb', color: '#184f95' }} /></Tooltip>}
+            {scen && <Tooltip title={`${scen.rain_source}${scen.as_of ? ' · data up to ' + scen.as_of : ''}`}><Chip size="small" label={dataChip(scen)}
+              sx={{ bgcolor: scen.stale && scen.mode !== 'replay' ? '#fab219' : '#fcfcfb', color: scen.stale && scen.mode !== 'replay' ? '#0b0b0b' : '#184f95', fontWeight: 600 }} /></Tooltip>}
             {(!online || forceOffline || offlineData) && <Chip size="small" label="OFFLINE" sx={{ bgcolor: '#fab219', color: '#0b0b0b', fontWeight: 700 }} />}
             <Select size="small" value={lang} onChange={e => setLang(e.target.value as Lang)} sx={{ bgcolor: '#fcfcfb', height: 30, minWidth: 100 }}>
               {(Object.keys(LANG_LABELS) as Lang[]).map(l => <MenuItem key={l} value={l}>{LANG_LABELS[l]}</MenuItem>)}
@@ -126,7 +149,7 @@ export default function App() {
 
         <Box sx={{ flex: 1, display: 'flex', flexDirection: mobile ? 'column' : 'row', minHeight: 0 }}>
           <Box sx={{ position: 'relative', flex: mobile ? '0 0 48vh' : 1, minHeight: 0 }}>
-            <MapView riskN={riskN} riskS={riskS} mode={mode} roads={roads} hubs={hubs} reports={approved} events={events} villages={priority?.rows || []}
+            <MapView riskN={riskN} riskS={riskS} mode={mode} roads={roads} hubs={hubs} reports={approved} events={events} villages={priority?.rows || []} glc={showGlc ? glc : []}
               onCellClick={(id) => setCell(id)} flyTo={flyTo} onlineBasemap={onlineBasemap} selectedCell={cell}
               pickMode={!!pick} onPick={(lo, la) => { pick?.(lo, la); setPick(null) }} />
             <Box sx={{ position: 'absolute', top: 8, left: 8, display: 'flex', gap: 1, flexWrap: 'wrap', maxWidth: 'calc(100% - 60px)' }}>
@@ -138,7 +161,7 @@ export default function App() {
               <Button size="small" variant="contained" onClick={() => ctx.fly([92.9, 26.2], 5.4)}>{t('ner', lang)}</Button>
               <Button size="small" variant="contained" onClick={() => ctx.fly([88.5, 27.4], 8.6)}>{t('sikkim', lang)}</Button>
             </Box>
-            <Legend mode={mode} onlineBasemap={onlineBasemap} setOnlineBasemap={setOnlineBasemap} mobile={mobile} />
+            <Legend mode={mode} onlineBasemap={onlineBasemap} setOnlineBasemap={setOnlineBasemap} mobile={mobile} showGlc={showGlc} setShowGlc={setShowGlc} nGlc={glc.length} />
           </Box>
 
           <Box sx={{ width: mobile ? '100%' : 440, flex: mobile ? 1 : 'none', display: 'flex', flexDirection: 'column', minHeight: 0, borderLeft: mobile ? 0 : '1px solid #e1e0d9', bgcolor: 'background.paper' }}>
@@ -165,7 +188,20 @@ export default function App() {
   )
 }
 
-function Legend({ mode, onlineBasemap, setOnlineBasemap, mobile }: { mode: string; onlineBasemap: boolean; setOnlineBasemap: (b: boolean) => void; mobile: boolean }) {
+function ago(h: number) {
+  if (h < 1) return `${Math.max(1, Math.round(h * 60))} min ago`
+  if (h < 48) return `${Math.round(h)} h ago`
+  return `${Math.round(h / 24)} d ago`
+}
+
+function dataChip(s: any) {
+  if (s.mode === 'replay') return `REPLAY ${s.as_of}`
+  if (s.mode === 'live') return s.stale ? `STALE · ${ago(s.age_hours)}` : `LIVE · updated ${ago(s.age_hours)}`
+  if (s.mode === 'live-era5') return `ERA5 · data to ${s.as_of}`
+  return 'OFFLINE PROXY'
+}
+
+function Legend({ mode, onlineBasemap, setOnlineBasemap, mobile, showGlc, setShowGlc, nGlc }: { mode: string; onlineBasemap: boolean; setOnlineBasemap: (b: boolean) => void; mobile: boolean; showGlc: boolean; setShowGlc: (b: boolean) => void; nGlc: number }) {
   const [open, setOpen] = useState(!mobile)
   if (!open) return <Button size="small" variant="contained" onClick={() => setOpen(true)} sx={{ position: 'absolute', bottom: 28, right: 8, bgcolor: '#fcfcfb', color: '#0b0b0b', '&:hover': { bgcolor: '#f0efec' } }}>Legend</Button>
   const items = mode === 'susceptibility'
@@ -180,7 +216,8 @@ function Legend({ mode, onlineBasemap, setOnlineBasemap, mobile }: { mode: strin
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}><Box sx={{ width: 14, borderTop: '3px solid #2a78d6' }} />alternate route</Box>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}><Box sx={{ width: 9, height: 9, border: '2px solid #6250d6', borderRadius: '50%' }} />NASA GLC event (Sikkim)</Box>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}><Box sx={{ width: 9, height: 9, border: '2.5px solid #d03b3b', borderRadius: '50%' }} />priority settlement</Box>
-      <label style={{ display: 'block', marginTop: 4, cursor: 'pointer' }}><input type="checkbox" checked={onlineBasemap} onChange={e => setOnlineBasemap(e.target.checked)} /> online OSM basemap</label>
+      <label style={{ display: 'block', marginTop: 4, cursor: 'pointer' }}><input type="checkbox" checked={showGlc} onChange={e => setShowGlc(e.target.checked)} /> past landslides (NASA GLC 2007-16, {nGlc})</label>
+      <label style={{ display: 'block', cursor: 'pointer' }}><input type="checkbox" checked={onlineBasemap} onChange={e => setOnlineBasemap(e.target.checked)} /> online OSM basemap</label>
     </Box>
   )
 }
