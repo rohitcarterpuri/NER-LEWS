@@ -58,6 +58,7 @@ Hit = district at High or above on the event day or the day before. Timeline: `b
   This is a **regional screening** tool; slope-scale warning needs local rain gauges and slope instruments.
 
 ## 4. Software checks
-- `.\make test` → 13 tests (risk monotonicity, percentile maths, alert de-dup/cooldown/escalation/all-clear,
-  rerouting/cut-off, API roles, simulate → alert flow, offline report idempotency, sensor ingestion).
+- `.\make test` → 23 tests (risk monotonicity, percentile maths, alert de-dup/cooldown/escalation/all-clear,
+  rerouting/cut-off, API roles, simulate → alert flow, offline report idempotency, sensor ingestion, live-data
+  parsing and fallback, exports + simulated flag, SSE push, alert resolve, login throttle, security headers).
 - Browser checks (scripts/cdp.py, headless Chrome): offline queue → reconnect → auto-sync; full app reload with network off.
