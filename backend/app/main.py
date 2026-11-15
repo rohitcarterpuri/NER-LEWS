@@ -6,6 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form, Body, Request
 from fastapi.concurrency import run_in_threadpool
+from starlette.datastructures import MutableHeaders
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -41,26 +42,49 @@ CSP = ("default-src 'self'; script-src 'self'; worker-src 'self' blob:; child-sr
        "font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'")
 
 
-@app.middleware("http")
-async def security_and_limits(request: Request, call_next):
-    cl = request.headers.get("content-length")
-    if cl is not None:
+class SecurityMiddleware:
+    """Pure-ASGI middleware (not BaseHTTPMiddleware): body-size limit, security headers, 500 -> error_id.
+    Pure ASGI matters for the SSE stream: BaseHTTPMiddleware wraps `receive`, which stops
+    request.is_disconnected() from ever firing, so closed browser tabs would leak polling loops."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        cl = dict(scope.get("headers") or []).get(b"content-length")
+        if cl is not None:
+            try:
+                too_big = int(cl) > MAX_BODY
+            except ValueError:
+                return await JSONResponse({"detail": "invalid Content-Length"}, status_code=400)(scope, receive, send)
+            if too_big:
+                return await JSONResponse({"detail": f"request body too large (max {MAX_BODY} bytes)"},
+                                          status_code=413)(scope, receive, send)
+        started = False
+
+        async def send_wrapper(msg):
+            nonlocal started
+            if msg["type"] == "http.response.start":
+                started = True
+                h = MutableHeaders(scope=msg)
+                for k, v in (("X-Content-Type-Options", "nosniff"), ("X-Frame-Options", "DENY"),
+                             ("Referrer-Policy", "strict-origin-when-cross-origin"), ("Content-Security-Policy", CSP)):
+                    if k not in h:
+                        h[k] = v
+            await send(msg)
         try:
-            if int(cl) > MAX_BODY:
-                return JSONResponse({"detail": f"request body too large (max {MAX_BODY} bytes)"}, status_code=413)
-        except ValueError:
-            return JSONResponse({"detail": "invalid Content-Length"}, status_code=400)
-    try:
-        resp = await call_next(request)
-    except Exception:  # unhandled -> generic message + correlation id (traceback only in the log)
-        eid = uuid.uuid4().hex[:12]
-        log.exception("unhandled error [%s] %s %s", eid, request.method, request.url.path)
-        resp = JSONResponse({"detail": "internal server error", "error_id": eid}, status_code=500)
-    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
-    resp.headers.setdefault("X-Frame-Options", "DENY")
-    resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-    resp.headers.setdefault("Content-Security-Policy", CSP)
-    return resp
+            await self.app(scope, receive, send_wrapper)
+        except Exception:
+            eid = uuid.uuid4().hex[:12]
+            log.exception("unhandled error [%s] %s %s", eid, scope.get("method"), scope.get("path"))
+            if started:
+                raise
+            await JSONResponse({"detail": "internal server error", "error_id": eid}, status_code=500)(scope, receive, send_wrapper)
+
+
+app.add_middleware(SecurityMiddleware)
 
 
 # simple in-memory login throttle: N attempts per minute per client IP
@@ -174,7 +198,7 @@ def health():
                           "fetched_at": eng.scenario.get("fetched_at") if eng else None,
                           "age_hours": eng.scenario.get("age_hours") if eng else None,
                           "refresh_every_min": live_feed.REFRESH_MIN if live_feed.ENABLED else None, **live_feed.STATUS},
-            "uptime_s": int(time.time() - STATE["started"]), "last_tick": STATE.get("last_tick"),
+            "uptime_s": int(time.time() - STATE["started"]), "sse_clients": STATE.get("sse_clients", 0), "last_tick": STATE.get("last_tick"),
             "network_error": STATE.get("network_error"),
             "counts": {t: db.q(f"SELECT COUNT(*) n FROM {t}", one=True)["n"] for t in ("alerts", "outbox", "reports", "readings", "users")}}
 
@@ -354,6 +378,9 @@ def list_alerts(limit: int = 50, status: str = "all"):
     return [_alert_row(r) for r in db.q(f"SELECT * FROM alerts{where} ORDER BY id DESC LIMIT ?", (limit,))]
 
 
+SSE_MAX_S = int(os.getenv("LEWS_SSE_MAX_S", "300"))
+
+
 @app.get("/api/alerts/stream")
 async def alert_stream(request: Request, last_id: int | None = None, once: bool = False):
     """Server-Sent Events: pushes each new alert as it is written (polls the DB every 2 s, so it also sees alerts
@@ -367,8 +394,18 @@ async def alert_stream(request: Request, last_id: int | None = None, once: bool 
     async def gen():
         nonlocal last_id
         yield "retry: 3000\n\n"
+        idle, t_end = 0, time.time() + SSE_MAX_S      # bounded lifetime; EventSource reconnects with Last-Event-ID
+        STATE["sse_clients"] = STATE.get("sse_clients", 0) + 1
+        try:
+            async for chunk in _poll(t_end):
+                yield chunk
+        finally:
+            STATE["sse_clients"] -= 1
+
+    async def _poll(t_end):
+        nonlocal last_id
         idle = 0
-        while True:
+        while time.time() < t_end:
             rows = await run_in_threadpool(db.q, "SELECT * FROM alerts WHERE id > ? ORDER BY id", (last_id,))
             for r in rows:
                 last_id = r["id"]
