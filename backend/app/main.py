@@ -46,6 +46,8 @@ def startup():
     try:
         from .network import Network
         t = time.time(); STATE["network"] = Network(STATE["engine"]); log.info("network ready in %.1fs", time.time() - t)
+        if not (WEB / "roads_sikkim.geojson").exists():
+            STATE["network"].write_static_geojson(WEB / "roads_sikkim.geojson")
     except Exception as e:  # network is optional for the core risk demo
         log.exception("road network unavailable: %s", e); STATE["network_error"] = str(e)
     recompute_and_alert("startup")
@@ -250,7 +252,14 @@ def _net():
 
 
 @app.get("/api/roads")
-def roads(min_level: int = 0):
+def roads():
+    """Per-edge risk levels aligned with /data/roads_sikkim.geojson feature ids."""
+    return _net().roads_levels()
+
+
+@app.get("/api/roads.geojson")
+def roads_geojson(min_level: int = 2):
+    """Full GeoJSON of flagged road segments (for GIS export)."""
     return _net().roads_geojson(min_level)
 
 

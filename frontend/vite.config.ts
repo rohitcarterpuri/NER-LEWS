@@ -17,6 +17,7 @@ export default defineConfig({
       },
       workbox: {
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
+        globPatterns: ['**/*.{js,mjs,css,html,png,svg,ico}'],
         navigateFallbackDenylist: [/^\/api/, /^\/data/],
         runtimeCaching: [
           { urlPattern: ({ url }) => url.pathname.startsWith('/data/'), handler: 'CacheFirst',

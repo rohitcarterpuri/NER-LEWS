@@ -1,6 +1,10 @@
 import { useEffect, useRef } from 'react'
-import maplibregl, { Map as MLMap, GeoJSONSource } from 'maplibre-gl'
+import * as maplibregl from 'maplibre-gl'
+import type { Map as MLMap, GeoJSONSource } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
+import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
+
+maplibregl.setWorkerUrl(workerUrl)
 import { LEVEL_COLORS, LEVELS } from './api'
 
 export type RiskArr = { level: number[]; score: number[]; sus: number[]; projected_level?: number[] } | null
@@ -15,7 +19,7 @@ type Props = {
 }
 
 const levelColor: any = ['match', ['coalesce', ['feature-state', 'v'], 0], 0, LEVEL_COLORS[0], 1, LEVEL_COLORS[1], 2, LEVEL_COLORS[2], LEVEL_COLORS[3]]
-const levelOpacity: any = ['match', ['coalesce', ['feature-state', 'v'], 0], 0, 0.10, 1, 0.45, 2, 0.62, 0.75]
+const levelOpacity: any = ['match', ['coalesce', ['feature-state', 'v'], 0], 0, 0.07, 1, 0.45, 2, 0.62, 0.75]
 const susColor: any = ['interpolate', ['linear'], ['coalesce', ['feature-state', 's'], 0], 0, '#f0f5fc', 0.4, '#9ec5f4', 0.7, '#3987e5', 0.9, '#184f95', 1, '#0d366b']
 const STATUS_COL: Record<string, string> = { CONNECTED: '#0ca30c', DETOUR: '#fab219', 'CUT OFF': '#d03b3b' }
 
@@ -28,7 +32,7 @@ export default function MapView(p: Props) {
 
   useEffect(() => {
     const m = new maplibregl.Map({
-      container: ref.current!, center: [92.9, 26.2], zoom: 5.4, minZoom: 4, maxZoom: 13, attributionControl: false,
+      container: ref.current!, center: [92.9, 26.2], zoom: 5.4, minZoom: 4, maxZoom: 13, attributionControl: false, hash: true,
       style: { version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#e9ebe6' } }] },
     })
     map.current = m
@@ -49,8 +53,8 @@ export default function MapView(p: Props) {
       }
       m.addSource('grid-N', { type: 'geojson', data: '/data/grid_N.geojson' })
       m.addSource('grid-S', { type: 'geojson', data: '/data/grid_S.geojson' })
-      m.addLayer({ id: 'grid-N', type: 'fill', source: 'grid-N', paint: { 'fill-color': levelColor, 'fill-opacity': ['interpolate', ['linear'], ['zoom'], 7.5, levelOpacity, 8.2, 0] } })
-      m.addLayer({ id: 'grid-S', type: 'fill', source: 'grid-S', minzoom: 7.5, paint: { 'fill-color': levelColor, 'fill-opacity': levelOpacity } })
+      m.addLayer({ id: 'grid-N', type: 'fill', source: 'grid-N', paint: { 'fill-antialias': false, 'fill-color': levelColor, 'fill-opacity': ['interpolate', ['linear'], ['zoom'], 7.5, levelOpacity, 8.2, 0] } })
+      m.addLayer({ id: 'grid-S', type: 'fill', source: 'grid-S', minzoom: 7.5, paint: { 'fill-antialias': false, 'fill-color': levelColor, 'fill-opacity': levelOpacity } })
       m.addLayer({ id: 'grid-sel', type: 'line', source: 'grid-S', paint: { 'line-color': '#0b0b0b', 'line-width': 2 }, filter: ['==', ['get', 'cell_id'], ''] })
       m.addLayer({ id: 'grid-sel-n', type: 'line', source: 'grid-N', paint: { 'line-color': '#0b0b0b', 'line-width': 2 }, filter: ['==', ['get', 'cell_id'], ''] })
       m.addSource('rivers', { type: 'geojson', data: '/data/rivers.geojson' })
@@ -60,13 +64,14 @@ export default function MapView(p: Props) {
       m.addLayer({ id: 'states-line', type: 'line', source: 'states', paint: { 'line-color': '#52514e', 'line-width': 1.2 } })
       m.addSource('roads-ner', { type: 'geojson', data: '/data/roads_ner.geojson' })
       m.addLayer({ id: 'roads-ner', type: 'line', source: 'roads-ner', minzoom: 6, maxzoom: 8.5, paint: { 'line-color': '#6b6a66', 'line-width': 0.8 } })
-      m.addSource('roads-sk', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } })
+      m.addSource('roads-sk', { type: 'geojson', data: '/data/roads_sikkim.geojson' })
       m.addLayer({ id: 'roads-sk-casing', type: 'line', source: 'roads-sk', minzoom: 8, paint: { 'line-color': '#ffffff', 'line-width': ['interpolate', ['linear'], ['zoom'], 8, 2, 12, 5] } })
       m.addLayer({ id: 'roads-sk', type: 'line', source: 'roads-sk', minzoom: 8, paint: {
-        'line-color': ['match', ['get', 'level'], 0, '#52514e', 1, '#c98500', 2, '#ec835a', '#d03b3b'],
+        'line-color': ['match', ['coalesce', ['feature-state', 'lv'], 0], 0, '#52514e', 1, '#c98500', 2, '#ec835a', '#d03b3b'],
         'line-width': ['interpolate', ['linear'], ['zoom'], 8, 1, 12, 3] } })
-      m.addLayer({ id: 'roads-blocked', type: 'line', source: 'roads-sk', minzoom: 7, filter: ['==', ['get', 'blocked'], true],
-        paint: { 'line-color': '#d03b3b', 'line-width': ['interpolate', ['linear'], ['zoom'], 7, 2, 12, 5], 'line-dasharray': [1.5, 1] } })
+      m.addLayer({ id: 'roads-blocked', type: 'line', source: 'roads-sk', minzoom: 7,
+        paint: { 'line-color': '#d03b3b', 'line-width': ['interpolate', ['linear'], ['zoom'], 7, 2, 12, 5], 'line-dasharray': [1.5, 1],
+          'line-opacity': ['case', ['>=', ['coalesce', ['feature-state', 'lv'], 0], 2], 1, 0] } })
       m.addSource('routes', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } })
       m.addLayer({ id: 'route-base', type: 'line', source: 'routes', filter: ['==', ['get', 'kind'], 'base'], paint: { 'line-color': '#0b0b0b', 'line-width': 2, 'line-dasharray': [2, 2], 'line-opacity': 0.6 } })
       m.addLayer({ id: 'route-alt', type: 'line', source: 'routes', filter: ['==', ['get', 'kind'], 'alt'], paint: { 'line-color': '#2a78d6', 'line-width': 4, 'line-opacity': 0.9 } })
@@ -77,6 +82,8 @@ export default function MapView(p: Props) {
       ready.current = true
       applyAll()
     })
+    const zoomClass = () => ref.current?.classList.toggle('zoomed-out', m.getZoom() < 7.2)
+    m.on('zoom', zoomClass); zoomClass()
     const popup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 8 })
     const hover = (grid: 'N' | 'S') => (e: any) => {
       const f = e.features?.[0]; if (!f) return
@@ -86,18 +93,18 @@ export default function MapView(p: Props) {
       popup.setLngLat(e.lngLat).setHTML(`<b>${LEVELS[lv]}</b> risk · score ${r.score[i].toFixed(2)}<br/>susceptibility rank ${r.sus[i].toFixed(2)}<br/><span style="color:#898781">click for details</span>`).addTo(m)
     }
     m.on('mousemove', 'grid-S', hover('S'))
-    m.on('mousemove', 'grid-N', (e) => { if (m.getZoom() < 8) hover('N')(e) })
+    m.on('mousemove', 'grid-N', (e: any) => { if (m.getZoom() < 8) hover('N')(e) })
     for (const l of ['grid-S', 'grid-N']) m.on('mouseleave', l, () => { popup.remove(); m.getCanvas().style.cursor = '' })
-    m.on('click', (e) => {
+    m.on('click', (e: any) => {
       if (latest.current.pickMode) { latest.current.onPick(e.lngLat.lng, e.lngLat.lat); return }
       const fs = m.queryRenderedFeatures(e.point, { layers: ['reports', 'grid-S', 'grid-N'].filter(l => m.getLayer(l)) })
-      const rep = fs.find(f => f.layer.id === 'reports')
+      const rep = fs.find((f: any) => f.layer.id === 'reports')
       if (rep) {
         const pr: any = rep.properties
         new maplibregl.Popup().setLngLat(e.lngLat).setHTML(`<b>Field report: ${pr.rtype}</b> (${pr.status})<br/>${pr.note || ''}<br/>${pr.photo ? `<img src="/api/uploads/${pr.photo}" style="max-width:200px;margin-top:4px"/>` : ''}`).addTo(m)
         return
       }
-      const s = fs.find(f => f.layer.id === 'grid-S' && m.getZoom() >= 7.5) || fs.find(f => f.layer.id === 'grid-N')
+      const s = fs.find((f: any) => f.layer.id === 'grid-S' && m.getZoom() >= 7.5) || fs.find((f: any) => f.layer.id === 'grid-N')
       if (s) latest.current.onCellClick(String(s.properties!.cell_id))
     })
     return () => m.remove()
@@ -117,7 +124,7 @@ export default function MapView(p: Props) {
   function applyAll() {
     const m = map.current; if (!m || !ready.current) return
     applyGrid('grid-N', p.riskN); applyGrid('grid-S', p.riskS)
-    if (p.roads) (m.getSource('roads-sk') as GeoJSONSource).setData(p.roads)
+    if (p.roads?.level) p.roads.level.forEach((lv: number, i: number) => m.setFeatureState({ source: 'roads-sk', id: i }, { lv }))
     const rf: any[] = []
     for (const h of p.hubs) {
       if (h.base_route && h.status !== 'CONNECTED') rf.push({ type: 'Feature', properties: { kind: 'base', hub: h.hub }, geometry: h.base_route })

@@ -7,6 +7,7 @@ from .engine import PROC, LEVELS
 
 SRES, SLON0, SLAT0 = 0.02, 88.0, 26.85     # Sikkim grid origin/resolution (pipeline/common.py)
 BLOCK_LEVEL = 2                            # edges in High/Severe cells are treated as blocked
+_s = lambda v: None if v is None or (isinstance(v, float) and np.isnan(v)) else v
 POP_DEFAULT = {"city": 50000, "town": 8000, "suburb": 3000, "village": 600, "hamlet": 120}
 
 
@@ -120,14 +121,25 @@ class Network:
         self.prio = v.sort_values("priority", ascending=False)
 
     # ------------------------------------------------------------ API views
+    def write_static_geojson(self, path):
+        """Static road geometry (feature id = edge index); risk levels are sent separately via /api/roads."""
+        feats = [{"type": "Feature", "id": int(r.Index),
+                  "properties": {"name": _s(r.name), "ref": _s(r.ref), "highway": _s(r.highway)},
+                  "geometry": {"type": "LineString", "coordinates": [[round(x, 5), round(y, 5)] for x, y in r.geometry.simplify(0.0001).coords]}}
+                 for r in self.edges.itertuples()]
+        path.write_text(json.dumps({"type": "FeatureCollection", "features": feats}, separators=(",", ":")))
+
+    def roads_levels(self):
+        return {"level": self.edge_level.tolist(), "block_level": BLOCK_LEVEL}
+
     def roads_geojson(self, min_level=0):
         feats = []
         for r, l in zip(self.edges.itertuples(), self.edge_level):
             if l < min_level:
                 continue
             feats.append({"type": "Feature", "properties": {"eid": r.Index, "level": int(l), "blocked": bool(l >= BLOCK_LEVEL),
-                                                            "name": r.name, "ref": r.ref, "highway": r.highway},
-                          "geometry": {"type": "LineString", "coordinates": [list(c) for c in r.geometry.coords]}})
+                                                            "name": _s(r.name), "ref": _s(r.ref), "highway": _s(r.highway)},
+                          "geometry": {"type": "LineString", "coordinates": [[round(x, 5), round(y, 5)] for x, y in r.geometry.coords]}})
         return {"type": "FeatureCollection", "features": feats}
 
     def _path_geom(self, path):

@@ -51,15 +51,17 @@ def percentile_of(value: np.ndarray, qvals: np.ndarray, q: np.ndarray) -> np.nda
     """Percentile of `value` given per-pixel quantile values.
     value: [n]; qvals: [len(q), n] (monotone per column); returns [n] in [0, 1]."""
     value = np.asarray(value, dtype="float64")
-    out = np.empty(value.shape)
-    for i in range(value.size):
-        col = qvals[:, i]
-        if np.isnan(col).all():
-            out[i] = np.nan; continue
-        # strictly increasing x for interp: add tiny ramp to ties (many zero-rain quantiles)
-        x = np.maximum.accumulate(col) + np.arange(len(col)) * 1e-6
-        out[i] = np.interp(value[i], x, q)
-    return out
+    qvals = np.asarray(qvals, dtype="float64")
+    K, n = qvals.shape
+    allnan = np.isnan(qvals).all(axis=0)
+    x = np.fmax.accumulate(np.nan_to_num(qvals, nan=0.0), axis=0) + np.arange(K)[:, None] * 1e-6  # strictly increasing
+    idx = (x <= value[None, :]).sum(axis=0)                       # number of quantile values <= value
+    i0 = np.clip(idx - 1, 0, K - 2); i1 = i0 + 1; ar = np.arange(n)
+    x0, x1 = x[i0, ar], x[i1, ar]
+    t = np.clip((value - x0) / (x1 - x0), 0, 1)
+    out = q[i0] + t * (q[i1] - q[i0])
+    out = np.where(idx == 0, q[0], np.where(idx >= K, q[-1], out))   # same clamping as np.interp
+    return np.where(allnan, np.nan, out)
 
 
 def trigger_index(windows: dict[int, np.ndarray], tables: dict[int, np.ndarray], q: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

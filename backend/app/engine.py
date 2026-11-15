@@ -13,15 +13,16 @@ from ml.risk import (RiskParams, antecedent_windows, trigger_index, risk_score, 
 
 PROC = ROOT / "data" / "processed"
 NDAYS = 30   # days of rainfall history kept in state (14 needed + headroom)
+WB_HILLS = "Darjeeling-Kalimpong hills (WB)"
 
 # Named simulation targets (lon, lat, radius_km)
 SIM_TARGETS = {
-    "sikkim": {"label": "All of Sikkim + Darjeeling hills", "grid": "S"},
+    "sikkim": {"label": "All of Sikkim + Darjeeling hills", "states": ["Sikkim", WB_HILLS]},
     "nh10": {"label": "NH10 corridor (Rangpo - Singtam - Gangtok)", "center": (88.50, 27.22), "radius_km": 22},
     "north_sikkim": {"label": "North Sikkim (Mangan - Chungthang)", "center": (88.55, 27.60), "radius_km": 30},
     "west_sikkim": {"label": "West Sikkim (Gyalshing - Pelling)", "center": (88.25, 27.30), "radius_km": 22},
     "meghalaya": {"label": "Meghalaya (Khasi hills)", "center": (91.75, 25.40), "radius_km": 60},
-    "ner": {"label": "Entire NER", "grid": "N"},
+    "ner": {"label": "Entire NER", "states": None},
 }
 
 
@@ -49,11 +50,12 @@ class Engine:
         for g, f in (("N", "grid_ner.parquet"), ("S", "grid_sikkim.parquet")):
             df = pd.read_parquet(PROC / f)
             df["pix"] = tree.query(np.c_[df.lon, df.lat])[1]
+            df["state"] = df.state.replace({"West Bengal (Darjeeling hills)": WB_HILLS})
             self.grids[g] = df
         self._attach_susceptibility(); self._attach_districts()
         self.forecast = self._load_forecast()
         self.sm_hist = self._load_sm_hist()
-        self.sim_add = np.zeros((NDAYS, self.npix)); self.sim = None
+        self.sim_cells = {g: np.zeros((NDAYS, len(df))) for g, df in self.grids.items()}; self.sim = None
         self.gauges: list[dict] = []
         self.results: dict = {}
         self.set_live()
@@ -82,8 +84,13 @@ class Engine:
         for df in self.grids.values():
             pts = gpd.GeoDataFrame(df[["cell_id"]], geometry=gpd.points_from_xy(df.lon, df.lat), crs=4326)
             j = gpd.sjoin(pts, d, predicate="within", how="left").drop_duplicates("cell_id")
-            df["district"] = j["name"].fillna(df.state).values
-            df.loc[df.district.isna(), "district"] = df.state
+            dist = j["name"].values.astype(object)
+            miss = pd.isna(dist) & (df.state.values != WB_HILLS)
+            if miss.any():   # border cells just outside OSM district polygons -> nearest district
+                nn = gpd.sjoin_nearest(pts[miss].to_crs(32646), d.to_crs(32646), how="left").drop_duplicates("cell_id")
+                dist[miss] = nn["name"].values
+            dist[pd.isna(dist)] = df.state.values[pd.isna(dist)]
+            df["district"] = dist
 
     def _load_forecast(self):
         f = PROC / "openmeteo_ner_forecast.json"
@@ -164,83 +171,80 @@ class Engine:
                              "rain_source": f"IMD 0.25 deg observed daily rainfall (replay of {day})", "sm_source": sm_note}
             self.compute()
 
-    def pixels_for_target(self, target, lon=None, lat=None, radius_km=None):
-        if target == "custom":
-            c, r = (lon, lat), radius_km or 20
-        else:
-            t = SIM_TARGETS[target]
-            if "grid" in t:
-                return np.unique(self.grids[t["grid"]].pix.values)
-            c, r = t["center"], t["radius_km"]
-        dist = _hav_km(self.pix_lon, self.pix_lat, c[0], c[1])
-        sel = np.where(dist <= max(r, 14))[0]       # at least the nearest 0.25 deg pixel(s)
-        return sel if len(sel) else np.array([int(np.argmin(dist))])
+    def cell_weights(self, target, lon=None, lat=None, radius_km=None):
+        """Per-cell weight (0..1) of a simulated rain storm: full inside 0.7*R, linear taper to 0 at 1.3*R."""
+        out = {}
+        t = SIM_TARGETS.get(target, {})
+        for g, df in self.grids.items():
+            if target != "custom" and "states" in t:
+                out[g] = np.ones(len(df)) if t["states"] is None else df.state.isin(t["states"]).values.astype(float)
+                continue
+            c, r = ((lon, lat), radius_km or 20) if target == "custom" else (t["center"], t["radius_km"])
+            d = _hav_km(df.lon.values, df.lat.values, c[0], c[1])
+            out[g] = np.clip((1.3 * r - d) / (0.6 * r), 0, 1)
+        return out
 
     def simulate(self, target="nh10", mm_per_day=120.0, days=3, lon=None, lat=None, radius_km=None):
         with self.lock:
-            pix = self.pixels_for_target(target, lon, lat, radius_km)
-            self.sim_add[:] = 0
+            w = self.cell_weights(target, lon, lat, radius_km)
             days = int(max(1, min(days, 14)))
-            self.sim_add[-days:, pix] = float(mm_per_day)
+            for g in self.grids:
+                self.sim_cells[g][:] = 0
+                self.sim_cells[g][-days:] = float(mm_per_day) * w[g][None, :]
             self.sim = {"target": target, "label": SIM_TARGETS.get(target, {}).get("label", "Custom area"),
-                        "mm_per_day": float(mm_per_day), "days": days, "n_pixels": int(len(pix)),
+                        "mm_per_day": float(mm_per_day), "days": days, "n_cells": {g: int((w[g] > 0).sum()) for g in w},
                         "lon": lon, "lat": lat, "radius_km": radius_km}
             self.compute()
 
     def clear_sim(self):
         with self.lock:
-            self.sim_add[:] = 0; self.sim = None; self.gauges = []
+            for a in self.sim_cells.values():
+                a[:] = 0
+            self.sim = None; self.gauges = []
             self.compute()
 
     def add_gauge(self, lon, lat, mm, sensor_id, simulated):
+        """Gauge 24h rainfall applies to cells within 10 km (full) tapering to 0 at 20 km."""
         with self.lock:
-            dist = _hav_km(self.pix_lon, self.pix_lat, lon, lat)
-            i = int(np.argmin(dist))
-            self.gauges.append({"pix": i, "mm": float(mm), "sensor_id": sensor_id, "simulated": simulated})
+            self.gauges.append({"lon": lon, "lat": lat, "mm": float(mm), "sensor_id": sensor_id, "simulated": simulated})
 
     # ------------------------------------------------------------ risk
-    def current_rain(self):
-        rain = self.base_rain + self.sim_add[-len(self.base_rain):]
-        for g in self.gauges:   # gauge reading for "today" overrides gridded value if larger
-            rain[-1, g["pix"]] = max(rain[-1, g["pix"]], g["mm"])
+    def cell_rain(self, g):
+        """[days, cells] daily rain for grid g = base (per pixel) + simulation (per cell) + gauges."""
+        df = self.grids[g]
+        rain = self.base_rain[:, df.pix.values] + self.sim_cells[g][-len(self.base_rain):]
+        for ga in self.gauges:
+            d = _hav_km(df.lon.values, df.lat.values, ga["lon"], ga["lat"])
+            w = np.clip((20 - d) / 10, 0, 1)
+            rain[-1] = np.maximum(rain[-1], ga["mm"] * w)
         return rain
 
-    def _saturation(self, extra_mm_total):
-        sat = saturation_from_sm(self.base_sm) if self.base_sm is not None else np.full(self.npix, np.nan)
-        # heuristic: simulated extra rain wets the soil (documented in DECISIONS.md)
-        bump = np.clip(extra_mm_total / 300.0, 0, 0.6)
-        base = np.where(np.isnan(sat), 0.5, sat)
-        out = np.where(extra_mm_total > 0, np.minimum(1, base + bump), sat)
-        return out
-
-    def _risk_from_rain(self, rain, extra_total):
+    def _state_for(self, g, rain):
+        df = self.grids[g]; pix = df.pix.values
         win = antecedent_windows(rain)
-        trig, dom = trigger_index(win, self.tables, self.q)
-        sat = self._saturation(extra_total)
-        return win, trig, dom, sat
+        trig, dom = trigger_index(win, {w: self.tables[w][:, pix] for w in WINDOWS}, self.q)
+        sat = saturation_from_sm(self.base_sm[pix]) if self.base_sm is not None else np.full(len(df), np.nan)
+        n = min(14, len(rain), len(self.base_rain))
+        extra = np.clip(rain[-n:] - self.base_rain[-n:, pix], 0, None).sum(axis=0) if len(rain) == len(self.base_rain) else 0 * trig
+        # heuristic: simulated/gauge extra rain wets the soil (documented in DECISIONS.md)
+        bump = np.clip(extra / 300.0, 0, 0.6)
+        sat = np.where(extra > 0, np.minimum(1, np.where(np.isnan(sat), 0.5, sat) + bump), sat)
+        return {"win": win, "trig": trig, "dom": dom, "sat": sat}
 
     def compute(self):
         with self.lock:
-            rain = self.current_rain()
-            extra = self.sim_add[-14:].sum(axis=0)
-            win, trig, dom, sat = self._risk_from_rain(rain, extra)
-            out = {}
+            out, states, proj = {}, {}, {}
             for g, df in self.grids.items():
-                p = df.pix.values
-                score = risk_score(df.sus_rank.values, trig[p], sat[p], self.params)
-                lev = risk_level(score, self.params)
-                out[g] = {"score": score, "level": lev}
-            self.pix_state = {"win": win, "trig": trig, "dom": dom, "sat": sat}
-            # projected risk with forecast (next 3 days) when available
-            self.projection = None
-            if self.forecast is not None and self.scenario["mode"].startswith("live"):
-                fc = np.nan_to_num(self.forecast["rain"][-7:][:3])
-                r2 = np.vstack([rain, fc + self.sim_add[-1:] * (self.sim is not None)])
-                _, trig2, _, _ = self._risk_from_rain(r2, extra)
-                self.projection = {g: risk_level(risk_score(df.sus_rank.values, trig2[df.pix.values],
-                                                             sat[df.pix.values], self.params), self.params)
-                                   for g, df in self.grids.items()}
-            self.results = out
+                rain = self.cell_rain(g)
+                st = self._state_for(g, rain); states[g] = st
+                score = risk_score(df.sus_rank.values, st["trig"], st["sat"], self.params)
+                out[g] = {"score": score, "level": risk_level(score, self.params)}
+                if self.forecast is not None and self.scenario["mode"].startswith("live"):
+                    fc = np.nan_to_num(self.forecast["rain"][-7:][:3])[:, df.pix.values]
+                    st2 = self._state_for(g, np.vstack([rain, fc]))
+                    proj[g] = risk_level(risk_score(df.sus_rank.values, st2["trig"], st["sat"], self.params), self.params)
+            self.results, self.cell_state = out, states
+            self.projection = proj or None
             self.computed_at = datetime.now().isoformat(timespec="seconds")
             self.districts = self._district_rollup()
             return out
@@ -276,7 +280,8 @@ class Engine:
         if not len(hit):
             return None
         i = int(hit[0]); row = df.iloc[i]; p = int(row.pix)
-        rain = self.current_rain()[:, p]
+        st = self.cell_state[g]
+        rain = self.cell_rain(g)[:, i]; sim_series = self.sim_cells[g][-14:, i]
         feats = {k: (None if pd.isna(v) else round(float(v), 4)) for k, v in row.items()
                  if k not in ("cell_id", "state", "district", "sus_class", "pix")}
         fc = None
@@ -293,15 +298,15 @@ class Engine:
                                "shap_top": json.loads(shap) if isinstance(shap, str) else None},
             "dynamic": {"score": round(float(self.results[g]["score"][i]), 3),
                         "level": int(self.results[g]["level"][i]), "level_name": LEVELS[int(self.results[g]["level"][i])],
-                        "trigger_pct": round(float(self.pix_state["trig"][p]), 4),
-                        "dominant_window_days": int(self.pix_state["dom"][p]),
-                        "antecedent_mm": {f"{w}d": round(float(self.pix_state["win"][w][p]), 1) for w in WINDOWS},
-                        "soil_saturation": None if np.isnan(self.pix_state["sat"][p]) else round(float(self.pix_state["sat"][p]), 2),
+                        "trigger_pct": round(float(st["trig"][i]), 4),
+                        "dominant_window_days": int(st["dom"][i]),
+                        "antecedent_mm": {f"{w}d": round(float(st["win"][w][i]), 1) for w in WINDOWS},
+                        "soil_saturation": None if np.isnan(st["sat"][i]) else round(float(st["sat"][i]), 2),
                         "pct_thresholds_mm": {f"{w}d": {"p95": round(float(np.interp(0.95, self.q, self.tables[w][:, p])), 1),
                                                          "p99": round(float(np.interp(0.99, self.q, self.tables[w][:, p])), 1)}
                                               for w in WINDOWS}},
             "rain_series": {"days": self.base_days[-14:], "mm": [round(float(v), 1) for v in rain[-14:]],
-                            "simulated_mm": [round(float(v), 1) for v in self.sim_add[-14:, p]]},
+                            "simulated_mm": [round(float(v), 1) for v in sim_series]},
             "forecast": fc, "features": feats, "scenario": self.scenario, "simulation": self.sim,
         }
 
