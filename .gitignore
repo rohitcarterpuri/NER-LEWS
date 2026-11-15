@@ -8,3 +8,8 @@ frontend/dist/
 *.db
 *.db-journal
 .pytest_cache/
+data/processed/dem_ner_90m.tif
+data/processed/imd_ner.npz
+data/processed/osm/
+data/processed/*.gpkg
+data/uploads/

@@ -1,0 +1,179 @@
+"""Sikkim pilot: road risk flags, rerouting, district HQ connectivity and village emergency prioritisation."""
+from __future__ import annotations
+import json
+import numpy as np, pandas as pd, geopandas as gpd, networkx as nx
+from scipy.spatial import cKDTree
+from .engine import PROC, LEVELS
+
+SRES, SLON0, SLAT0 = 0.02, 88.0, 26.85     # Sikkim grid origin/resolution (pipeline/common.py)
+BLOCK_LEVEL = 2                            # edges in High/Severe cells are treated as blocked
+POP_DEFAULT = {"city": 50000, "town": 8000, "suburb": 3000, "village": 600, "hamlet": 120}
+
+
+class Network:
+    def __init__(self, engine):
+        self.eng = engine
+        e = gpd.read_file(PROC / "roads_sikkim_edges.gpkg")
+        self.edges = e
+        G = nx.Graph()
+        for i, r in e.iterrows():
+            if G.has_edge(r.u, r.v) and G[r.u][r.v]["length"] <= r.length_m:
+                continue
+            G.add_edge(r.u, r.v, length=r.length_m, eid=i)
+        # keep largest connected component (drop disconnected OSM fragments)
+        self.G = G.subgraph(max(nx.connected_components(G), key=len)).copy()
+        self.nodes = list(self.G.nodes)
+        xy = np.array([[float(c) for c in n.split(",")] for n in self.nodes])
+        self.ntree = cKDTree(xy); self.nxy = xy
+        # edge -> Sikkim grid rows (sample every ~300 m)
+        S = engine.grids["S"]
+        key = {(int(round((lo - SLON0 - SRES / 2) / SRES)), int(round((la - SLAT0 - SRES / 2) / SRES))): k
+               for k, (lo, la) in enumerate(zip(S.lon, S.lat))}
+        self.edge_cells = []
+        for g, L in zip(e.geometry, e.length_m):
+            n = max(2, int(L / 300) + 1)
+            pts = [g.interpolate(t, normalized=True) for t in np.linspace(0, 1, n)]
+            cells = {key.get((int((p.x - SLON0) // SRES), int((p.y - SLAT0) // SRES))) for p in pts}
+            self.edge_cells.append([c for c in cells if c is not None])
+        self.hubs = json.loads((PROC / "hubs.json").read_text())
+        for h in self.hubs.values():
+            h["node"] = self.nodes[self.ntree.query([h["lon"], h["lat"]])[1]]
+        self.gateway = next(n for n, h in self.hubs.items() if h["gateway"])
+        # villages + hospitals in pilot area
+        pl = gpd.read_file(PROC / "osm" / "places.gpkg")
+        pl = pl.cx[87.95:89.0, 26.85:28.2]
+        pl = pl[pl.place.isin(list(POP_DEFAULT)) & pl.name.notna()].reset_index(drop=True)
+        pl["pop_estimated"] = pl.population.isna()
+        pl["pop"] = pl.population.fillna(pl.place.map(POP_DEFAULT))
+        d, idx = self.ntree.query(np.c_[pl.geometry.x, pl.geometry.y])
+        pl["node"] = [self.nodes[i] for i in idx]; pl["snap_km"] = d * 111
+        self.villages = pl
+        hp = gpd.read_file(PROC / "osm" / "hospitals.gpkg").cx[87.95:89.0, 26.65:28.2].reset_index(drop=True)
+        d, idx = self.ntree.query(np.c_[hp.geometry.x, hp.geometry.y])
+        hp["node"] = [self.nodes[i] for i in idx]
+        self.hospitals = hp[d * 111 < 3].reset_index(drop=True)
+        self.base_hub = self._hub_paths(self.G)
+        self.base_hosp = nx.multi_source_dijkstra_path_length(self.G, set(self.hospitals.node), weight="length")
+        self.update()
+
+    def _hub_paths(self, G):
+        out = {}
+        gw = self.hubs[self.gateway]["node"]
+        try:
+            lengths, paths = nx.single_source_dijkstra(G, gw, weight="length")
+        except nx.NodeNotFound:
+            lengths, paths = {}, {}
+        for n, h in self.hubs.items():
+            out[n] = (lengths.get(h["node"]), paths.get(h["node"]))
+        return out
+
+    def update(self):
+        lev = self.eng.results["S"]["level"]
+        self.edge_level = np.array([max((lev[c] for c in cells), default=0) for cells in self.edge_cells])
+        blocked = {(r.u, r.v) for r, l in zip(self.edges.itertuples(), self.edge_level) if l >= BLOCK_LEVEL}
+        H = self.G.copy()
+        H.remove_edges_from([(u, v) for u, v in blocked if H.has_edge(u, v)])
+        # moderate-risk edges get a 50 % travel penalty
+        for u, v, d in H.edges(data=True):
+            d["w"] = d["length"] * (1.5 if self.edge_level[d["eid"]] == 1 else 1.0)
+        self.H = H
+        gw = self.hubs[self.gateway]["node"]
+        lengths, paths = nx.single_source_dijkstra(H, gw, weight="w")
+        self.conn = {}
+        for n, h in self.hubs.items():
+            if h["gateway"]:
+                continue
+            L0, P0 = self.base_hub[n]
+            L1, P1 = lengths.get(h["node"]), paths.get(h["node"])
+            if L0 is None:
+                status = "not on network"
+            elif L1 is None:
+                status = "CUT OFF"
+            elif L1 > 1.1 * L0:
+                status = "DETOUR"
+            else:
+                status = "CONNECTED"
+            self.conn[n] = {"hub": n, "status": status, "base_km": None if L0 is None else round(L0 / 1000, 1),
+                            "current_km": None if L1 is None else round(L1 / 1000, 1),
+                            "base_path": P0, "current_path": P1,
+                            "blocked_on_base_route": int(sum(1 for a, b in zip(P0 or [], (P0 or [])[1:])
+                                                             if not H.has_edge(a, b)))}
+        self.hosp_now = nx.multi_source_dijkstra_path_length(H, set(self.hospitals.node), weight="length") \
+            if len(self.hospitals) else {}
+        self.gw_reach = set(lengths)
+        self._prioritise()
+
+    def _prioritise(self):
+        S = self.eng.grids["S"]; sc = self.eng.results["S"]["score"]; lv = self.eng.results["S"]["level"]
+        cell_idx = cKDTree(np.c_[S.lon, S.lat]).query(np.c_[self.villages.geometry.x, self.villages.geometry.y])[1]
+        v = self.villages.copy()
+        v["risk_score"] = sc[cell_idx]; v["risk_level"] = lv[cell_idx]; v["district"] = S.district.values[cell_idx]
+        base = v.node.map(self.base_hosp); now = v.node.map(self.hosp_now)
+        v["hosp_km_base"] = base / 1000; v["hosp_km_now"] = now / 1000
+        v["cut_off"] = ~v.node.isin(self.gw_reach)
+        detour = (now / base).replace([np.inf], np.nan)
+        iso = np.where(v.cut_off | now.isna(), 1.0, np.clip((detour.fillna(1) - 1), 0, 1) * 0.7 + 0.3)
+        hosp = np.clip(v.hosp_km_now.fillna(60) / 30, 0, 1)
+        popf = np.log10(v["pop"] + 1) / 5
+        v["isolation"] = iso; v["hospital_factor"] = hosp; v["pop_factor"] = popf
+        v["priority"] = v.risk_score * popf * (0.5 + 0.5 * iso) * (0.5 + 0.5 * hosp)
+        self.prio = v.sort_values("priority", ascending=False)
+
+    # ------------------------------------------------------------ API views
+    def roads_geojson(self, min_level=0):
+        feats = []
+        for r, l in zip(self.edges.itertuples(), self.edge_level):
+            if l < min_level:
+                continue
+            feats.append({"type": "Feature", "properties": {"eid": r.Index, "level": int(l), "blocked": bool(l >= BLOCK_LEVEL),
+                                                            "name": r.name, "ref": r.ref, "highway": r.highway},
+                          "geometry": {"type": "LineString", "coordinates": [list(c) for c in r.geometry.coords]}})
+        return {"type": "FeatureCollection", "features": feats}
+
+    def _path_geom(self, path):
+        if not path:
+            return None
+        return {"type": "LineString", "coordinates": [[float(c) for c in n.split(",")] for n in path]}
+
+    def connectivity(self):
+        out = []
+        for n, c in self.conn.items():
+            out.append({k: v for k, v in c.items() if not k.endswith("_path")} |
+                       {"lon": self.hubs[n]["lon"], "lat": self.hubs[n]["lat"],
+                        "base_route": self._path_geom(c["base_path"]),
+                        "current_route": self._path_geom(c["current_path"]) if c["status"] in ("DETOUR",) else None})
+        n_blocked = int((self.edge_level >= BLOCK_LEVEL).sum())
+        km_blocked = float(self.edges.length_m.values[self.edge_level >= BLOCK_LEVEL].sum() / 1000)
+        return {"gateway": self.gateway, "hubs": out, "edges_blocked": n_blocked, "km_blocked": round(km_blocked, 1),
+                "edges_total": len(self.edges), "rule": f"edge blocked if any cell it crosses is {LEVELS[BLOCK_LEVEL]} or above"}
+
+    def priority_table(self, limit=50):
+        cols = ["name", "place", "district", "pop", "pop_estimated", "risk_score", "risk_level", "cut_off",
+                "hosp_km_base", "hosp_km_now", "isolation", "hospital_factor", "priority"]
+        t = self.prio.head(limit)
+        rows = []
+        for r, g in zip(t[cols].to_dict("records"), t.geometry):
+            r = {k: (None if isinstance(v, float) and np.isnan(v) else v) for k, v in r.items()}
+            for k in ("risk_score", "hosp_km_base", "hosp_km_now", "isolation", "hospital_factor", "priority"):
+                if r[k] is not None:
+                    r[k] = round(float(r[k]), 3)
+            r["risk_level_name"] = LEVELS[int(r["risk_level"])]
+            r.update(lon=g.x, lat=g.y, pop=int(r["pop"]), cut_off=bool(r["cut_off"]), pop_estimated=bool(r["pop_estimated"]),
+                     risk_level=int(r["risk_level"]))
+            rows.append(r)
+        return {"rows": rows, "formula": "priority = risk_score x pop_factor x (0.5+0.5*isolation) x (0.5+0.5*hospital_factor); "
+                "pop_factor = log10(pop+1)/5; isolation = 1 if cut off from gateway else 0.3+0.7*min(1, detour_ratio-1); "
+                "hospital_factor = min(1, road km to nearest reachable hospital / 30)",
+                "population_note": "OSM population tag where present, else default by place type (estimated)"}
+
+    def route(self, src, dst):
+        a = self.hubs[src]["node"] if src in self.hubs else src
+        b = self.hubs[dst]["node"] if dst in self.hubs else dst
+        res = {}
+        for k, G, w in (("normal", self.G, "length"), ("current", self.H, "w")):
+            try:
+                p = nx.shortest_path(G, a, b, weight=w)
+                res[k] = {"km": round(sum(self.G[u][v]["length"] for u, v in zip(p, p[1:])) / 1000, 1), "geometry": self._path_geom(p)}
+            except (nx.NetworkXNoPath, nx.NodeNotFound):
+                res[k] = None
+        return res

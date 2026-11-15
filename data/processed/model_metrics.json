@@ -1,0 +1,269 @@
+{
+  "n_train": 7065,
+  "n_pos": 173,
+  "n_blocks": 40,
+  "features": [
+    "elev_mean",
+    "elev_std",
+    "relief",
+    "slope_mean",
+    "frac_slope30",
+    "frac_slope45",
+    "northness",
+    "eastness",
+    "curvature",
+    "twi_mean",
+    "lc_tree",
+    "lc_crop",
+    "lc_built",
+    "lc_bare",
+    "lc_grass_shrub",
+    "rain_annual_mm",
+    "rain_max1d_mm",
+    "rain_max3d_mm"
+  ],
+  "spatial_cv": {
+    "xgb": {
+      "roc_auc": 0.8211296334193284,
+      "pr_auc": 0.23337986978323164,
+      "fold_auc_mean": 0.7806256836499799,
+      "fold_auc_std": 0.11843309533289736,
+      "top20": {
+        "flag_fraction": 0.2,
+        "precision": 0.08492569002123142,
+        "recall": 0.6936416184971098,
+        "tp": 120,
+        "fp": 1293,
+        "fn": 53,
+        "tn": 5599
+      },
+      "top10": {
+        "flag_fraction": 0.1,
+        "precision": 0.13295615275813297,
+        "recall": 0.5433526011560693,
+        "tp": 94,
+        "fp": 613,
+        "fn": 79,
+        "tn": 6279
+      }
+    },
+    "lr": {
+      "roc_auc": 0.7798134051711124,
+      "pr_auc": 0.17421535035306823,
+      "fold_auc_mean": 0.7368029421422325,
+      "fold_auc_std": 0.14091549385131946,
+      "top20": {
+        "flag_fraction": 0.2,
+        "precision": 0.07077140835102619,
+        "recall": 0.5780346820809249,
+        "tp": 100,
+        "fp": 1313,
+        "fn": 73,
+        "tn": 5579
+      },
+      "top10": {
+        "flag_fraction": 0.1,
+        "precision": 0.09618104667609619,
+        "recall": 0.3930635838150289,
+        "tp": 68,
+        "fp": 639,
+        "fn": 105,
+        "tn": 6253
+      }
+    },
+    "slope": {
+      "roc_auc": 0.6188862684053555,
+      "pr_auc": 0.029405246730787798,
+      "fold_auc_mean": 0.6087884116412782,
+      "fold_auc_std": 0.08716802345337735,
+      "top20": {
+        "flag_fraction": 0.2,
+        "precision": 0.021939136588818117,
+        "recall": 0.1791907514450867,
+        "tp": 31,
+        "fp": 1382,
+        "fn": 142,
+        "tn": 5510
+      },
+      "top10": {
+        "flag_fraction": 0.1,
+        "precision": 0.011315417256011316,
+        "recall": 0.046242774566473986,
+        "tp": 8,
+        "fp": 699,
+        "fn": 165,
+        "tn": 6193
+      }
+    }
+  },
+  "random_cv": {
+    "xgb": {
+      "roc_auc": 0.8591614974553726,
+      "pr_auc": 0.3643429792575408,
+      "fold_auc_mean": 0.8600625820823344,
+      "fold_auc_std": 0.01808678497793462,
+      "top20": {
+        "flag_fraction": 0.2,
+        "precision": 0.09200283085633404,
+        "recall": 0.7514450867052023,
+        "tp": 130,
+        "fp": 1283,
+        "fn": 43,
+        "tn": 5609
+      },
+      "top10": {
+        "flag_fraction": 0.1,
+        "precision": 0.1485148514851485,
+        "recall": 0.6069364161849711,
+        "tp": 105,
+        "fp": 602,
+        "fn": 68,
+        "tn": 6290
+      }
+    },
+    "lr": {
+      "roc_auc": 0.8014905444529806,
+      "pr_auc": 0.19050434475876454,
+      "fold_auc_mean": 0.8014829212095644,
+      "fold_auc_std": 0.014452425087453896,
+      "top20": {
+        "flag_fraction": 0.2,
+        "precision": 0.07643312101910828,
+        "recall": 0.6242774566473989,
+        "tp": 108,
+        "fp": 1305,
+        "fn": 65,
+        "tn": 5587
+      },
+      "top10": {
+        "flag_fraction": 0.1,
+        "precision": 0.11598302687411598,
+        "recall": 0.47398843930635837,
+        "tp": 82,
+        "fp": 625,
+        "fn": 91,
+        "tn": 6267
+      }
+    },
+    "slope": {
+      "roc_auc": 0.6188862684053555,
+      "pr_auc": 0.029405246730787798,
+      "fold_auc_mean": 0.6185348187590478,
+      "fold_auc_std": 0.0215500544639556,
+      "top20": {
+        "flag_fraction": 0.2,
+        "precision": 0.021939136588818117,
+        "recall": 0.1791907514450867,
+        "tp": 31,
+        "fp": 1382,
+        "fn": 142,
+        "tn": 5510
+      },
+      "top10": {
+        "flag_fraction": 0.1,
+        "precision": 0.011315417256011316,
+        "recall": 0.046242774566473986,
+        "tp": 8,
+        "fp": 699,
+        "fn": 165,
+        "tn": 6193
+      }
+    }
+  },
+  "spatial_folds": [
+    {
+      "fold": 0,
+      "n": 1412,
+      "pos": 16,
+      "auc_xgb": 0.5459795845272206,
+      "auc_lr": 0.45822886819484243,
+      "auc_slope": 0.4803008595988539
+    },
+    {
+      "fold": 1,
+      "n": 1417,
+      "pos": 60,
+      "auc_xgb": 0.8539302382706951,
+      "auc_lr": 0.7702775730778679,
+      "auc_slope": 0.5881847211987227
+    },
+    {
+      "fold": 2,
+      "n": 1412,
+      "pos": 24,
+      "auc_xgb": 0.8082973102785783,
+      "auc_lr": 0.799861911623439,
+      "auc_slope": 0.563640730067243
+    },
+    {
+      "fold": 3,
+      "n": 1412,
+      "pos": 29,
+      "auc_xgb": 0.8476824494477273,
+      "auc_lr": 0.8306530032163961,
+      "auc_slope": 0.7147131423442292
+    },
+    {
+      "fold": 4,
+      "n": 1412,
+      "pos": 44,
+      "auc_xgb": 0.8472388357256779,
+      "auc_lr": 0.8249933545986178,
+      "auc_slope": 0.6971026049973418
+    }
+  ],
+  "pilot_holdout": {
+    "xgb": {
+      "roc_auc": 0.6950947603121514,
+      "pr_auc": 0.6423614143600672,
+      "n": 131,
+      "pos": 39,
+      "top20": {
+        "flag_fraction": 0.2,
+        "precision": 0.6296296296296297,
+        "recall": 0.4358974358974359,
+        "tp": 17,
+        "fp": 10,
+        "fn": 22,
+        "tn": 82
+      }
+    },
+    "lr": {
+      "roc_auc": 0.5195094760312151,
+      "pr_auc": 0.3770698121620302,
+      "n": 131,
+      "pos": 39,
+      "top20": {
+        "flag_fraction": 0.2,
+        "precision": 0.25925925925925924,
+        "recall": 0.1794871794871795,
+        "tp": 7,
+        "fp": 20,
+        "fn": 32,
+        "tn": 72
+      }
+    },
+    "slope": {
+      "roc_auc": 0.43534002229654406,
+      "pr_auc": 0.32903663526042115,
+      "n": 131,
+      "pos": 39,
+      "top20": {
+        "flag_fraction": 0.2,
+        "precision": 0.2222222222222222,
+        "recall": 0.15384615384615385,
+        "tp": 6,
+        "fp": 21,
+        "fn": 33,
+        "tn": 71
+      }
+    }
+  },
+  "base_rate": 0.02448690728945506,
+  "notes": [
+    "Labels from NASA GLC 2007-2016 (accuracy <= 10 km); strong reporting bias toward roads/towns.",
+    "Negatives restricted to cells within 10 km of major roads, not adjacent to positives.",
+    "Operating points (top 20 %/10 % of cells flagged) fixed a priori; no tuning on test folds.",
+    "Pilot (Sikkim + Darjeeling hills) never used in training or CV."
+  ]
+}

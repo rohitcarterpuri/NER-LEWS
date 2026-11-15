@@ -13,7 +13,7 @@ NER_STATES = ["Arunachal Pradesh", "Assam", "Manipur", "Meghalaya",
               "Mizoram", "Nagaland", "Sikkim", "Tripura"]
 # lon_min, lat_min, lon_max, lat_max
 NER_BBOX = (88.0, 21.9, 97.5, 29.5)
-SIKKIM_BBOX = (88.0, 27.05, 88.95, 28.15)
+SIKKIM_BBOX = (88.0, 26.85, 88.95, 28.15)
 GRID_RES = 0.05          # NER model grid (degrees, ~5.5 km)
 SIKKIM_RES = 0.02        # Sikkim drill-down grid (~2.2 km), same 0.05 deg feature window
 

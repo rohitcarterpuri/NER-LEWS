@@ -1,0 +1,47 @@
+{
+ "Siliguri": {
+  "lon": 88.3953,
+  "lat": 26.7271,
+  "gateway": true
+ },
+ "Gangtok": {
+  "lon": 88.6122673,
+  "lat": 27.329046,
+  "gateway": false
+ },
+ "Namchi": {
+  "lon": 88.3651981,
+  "lat": 27.1661262,
+  "gateway": false
+ },
+ "Gyalshing": {
+  "lon": 88.2573,
+  "lat": 27.29004,
+  "gateway": false
+ },
+ "Mangan": {
+  "lon": 88.53553330000001,
+  "lat": 27.501147600000003,
+  "gateway": false
+ },
+ "Pakyong": {
+  "lon": 88.59849890000001,
+  "lat": 27.2436107,
+  "gateway": false
+ },
+ "Soreng": {
+  "lon": 88.1994573,
+  "lat": 27.170641500000002,
+  "gateway": false
+ },
+ "Kalimpong": {
+  "lon": 88.4695,
+  "lat": 27.0594,
+  "gateway": false
+ },
+ "Darjeeling": {
+  "lon": 88.2627,
+  "lat": 27.041,
+  "gateway": false
+ }
+}
