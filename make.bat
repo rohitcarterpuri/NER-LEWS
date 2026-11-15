@@ -26,6 +26,7 @@ goto :eof
 
 :data
 pushd pipeline
+..\%PY% -X utf8 fetch_sources.py || goto :errp
 ..\%PY% -X utf8 fetch_dem.py || goto :errp
 ..\%PY% -X utf8 osm_extract.py || goto :errp
 ..\%PY% -X utf8 build_rain.py || goto :errp
