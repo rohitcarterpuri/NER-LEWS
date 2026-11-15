@@ -18,7 +18,8 @@ WB_HILLS = "Darjeeling-Kalimpong hills (WB)"
 # Named simulation targets (lon, lat, radius_km)
 SIM_TARGETS = {
     "sikkim": {"label": "All of Sikkim + Darjeeling hills", "states": ["Sikkim", WB_HILLS]},
-    "nh10": {"label": "NH10 corridor (Rangpo - Singtam - Gangtok)", "center": (88.50, 27.22), "radius_km": 22},
+    "nh10": {"label": "NH10 Teesta valley (Sevoke - Rambi - Teesta Bazaar)", "center": (88.44, 26.96), "radius_km": 8},
+    "nh10_rangpo": {"label": "NH10 Rangpo - Singtam", "center": (88.53, 27.20), "radius_km": 8},
     "north_sikkim": {"label": "North Sikkim (Mangan - Chungthang)", "center": (88.55, 27.60), "radius_km": 30},
     "west_sikkim": {"label": "West Sikkim (Gyalshing - Pelling)", "center": (88.25, 27.30), "radius_km": 22},
     "meghalaya": {"label": "Meghalaya (Khasi hills)", "center": (91.75, 25.40), "radius_km": 60},
@@ -80,7 +81,8 @@ class Engine:
             self.shap = {}
 
     def _attach_districts(self):
-        d = gpd.read_file(PROC / "osm" / "districts.gpkg")[["name", "geometry"]]
+        f = PROC / "districts_all.gpkg"
+        d = gpd.read_file(f if f.exists() else PROC / "osm" / "districts.gpkg")[["name", "geometry"]]
         for df in self.grids.values():
             pts = gpd.GeoDataFrame(df[["cell_id"]], geometry=gpd.points_from_xy(df.lon, df.lat), crs=4326)
             j = gpd.sjoin(pts, d, predicate="within", how="left").drop_duplicates("cell_id")

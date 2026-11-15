@@ -184,16 +184,17 @@ export function PriorityPanel({ ctx }: { ctx: Ctx }) {
   const rows = p.rows.filter((r: any) => r.priority > 0)
   return (<>
     <Section title="Emergency prioritisation – settlements (Sikkim pilot)">
-      {rows.length === 0 ? <Alert severity="success">No settlement currently has elevated risk.</Alert> :
-        <Table size="small"><TableHead><TableRow><TableCell>#</TableCell><TableCell>Settlement</TableCell><TableCell>Risk</TableCell><TableCell align="right">Pop.</TableCell><TableCell>Access</TableCell><TableCell align="right">Score</TableCell></TableRow></TableHead>
+      {rows.length === 0 ? <Alert severity="success">No settlement currently has elevated landslide risk or lost road access.</Alert> :
+        <Table size="small" sx={{ '& td, & th': { px: 0.6 } }}><TableHead><TableRow><TableCell>#</TableCell><TableCell>Settlement</TableCell><TableCell>Risk</TableCell><TableCell>Access</TableCell><TableCell align="right">Score</TableCell></TableRow></TableHead>
           <TableBody>{rows.map((r: any, i: number) => (
             <TableRow key={r.name + i} hover sx={{ cursor: 'pointer' }} onClick={() => ctx.fly([r.lon, r.lat], 11)}>
               <TableCell>{i + 1}</TableCell>
-              <TableCell>{r.name}<Typography variant="caption" color="text.secondary" component="div">{r.place} · {r.district}</Typography></TableCell>
+              <TableCell>{r.name}<Typography variant="caption" color="text.secondary" component="div">{r.place} · {r.district} · pop {r.pop.toLocaleString()}{r.pop_estimated ? '*' : ''}</Typography></TableCell>
               <TableCell><LevelChip l={r.risk_level} /></TableCell>
-              <TableCell align="right">{r.pop.toLocaleString()}{r.pop_estimated ? '*' : ''}</TableCell>
-              <TableCell>{r.cut_off ? <Chip size="small" label="cut off" sx={{ bgcolor: '#d03b3b', color: '#fff' }} /> : `${r.hosp_km_now ?? '?'} km to hosp.`}</TableCell>
-              <TableCell align="right">{r.priority.toFixed(3)}</TableCell>
+              <TableCell>{r.cut_off ? <Chip size="small" label="cut off" sx={{ bgcolor: '#d03b3b', color: '#fff' }} /> :
+                <>{r.detour_pct > 1 ? <Chip size="small" label={`detour +${Math.round(r.detour_pct)}%`} sx={{ bgcolor: '#fab219' }} /> : null}
+                  <Typography variant="caption" component="div">{r.hosp_km_now == null ? 'no hospital reachable' : `${r.hosp_km_now.toFixed(1)} km to hospital`}</Typography></>}</TableCell>
+              <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>{r.priority.toFixed(2)}</TableCell>
             </TableRow>))}</TableBody></Table>}
       <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 1 }}>{p.formula}. *{p.population_note}.</Typography>
     </Section>

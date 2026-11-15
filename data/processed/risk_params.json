@@ -1,0 +1,11 @@
+{
+  "t0": 0.95,
+  "t1": 0.995,
+  "sm_gain": 0.3,
+  "thresholds": [
+    0.295,
+    0.87,
+    0.99
+  ],
+  "note": "calibrated on 262 non-pilot GLC events 2007-2016 vs 10322 monsoon control days: max POD at High subject to POFD <= 5 % (Moderate <= 15 %, Severe <= 1 %)"
+}

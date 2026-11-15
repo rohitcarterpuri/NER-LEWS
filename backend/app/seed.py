@@ -7,7 +7,7 @@ USERS = [  # username, password, role, full name, district, language
     ("officer", "officer123", "officer", "Field Officer (demo)", "Mangan", "ne"),
     ("citizen", "citizen123", "citizen", "Citizen (demo)", "Gangtok", "hi"),
 ]
-SUB_DISTRICTS = ["Gangtok", "Mangan", "Namchi", "Gyalshing", "Pakyong", "Soreng", "Darjeeling-Kalimpong hills (WB)",
+SUB_DISTRICTS = ["Gangtok", "Mangan", "Namchi", "Gyalshing", "Pakyong", "Soreng", "Darjeeling", "Kalimpong",
                  "East Khasi Hills", "Aizawl", "Kohima", "Imphal West", "Papum Pare", "Dima Hasao"]
 SUB_LANGS = ["en", "hi", "ne", "bn", "as", "lus"]
 

@@ -41,7 +41,8 @@ class Network:
             h["node"] = self.nodes[self.ntree.query([h["lon"], h["lat"]])[1]]
         self.gateway = next(n for n, h in self.hubs.items() if h["gateway"])
         # villages + hospitals in pilot area
-        pl = gpd.read_file(PROC / "osm" / "places.gpkg")
+        f = PROC / "pilot_places.gpkg"
+        pl = gpd.read_file(f if f.exists() else PROC / "osm" / "places.gpkg")
         pl = pl.cx[87.95:89.0, 26.85:28.2]
         pl = pl[pl.place.isin(list(POP_DEFAULT)) & pl.name.notna()].reset_index(drop=True)
         pl["pop_estimated"] = pl.population.isna()
@@ -49,11 +50,13 @@ class Network:
         d, idx = self.ntree.query(np.c_[pl.geometry.x, pl.geometry.y])
         pl["node"] = [self.nodes[i] for i in idx]; pl["snap_km"] = d * 111
         self.villages = pl
-        hp = gpd.read_file(PROC / "osm" / "hospitals.gpkg").cx[87.95:89.0, 26.65:28.2].reset_index(drop=True)
+        f = PROC / "pilot_hospitals.gpkg"
+        hp = gpd.read_file(f if f.exists() else PROC / "osm" / "hospitals.gpkg").cx[87.95:89.0, 26.65:28.2].reset_index(drop=True)
         d, idx = self.ntree.query(np.c_[hp.geometry.x, hp.geometry.y])
         hp["node"] = [self.nodes[i] for i in idx]
         self.hospitals = hp[d * 111 < 3].reset_index(drop=True)
         self.base_hub = self._hub_paths(self.G)
+        self.base_gw = nx.single_source_dijkstra_path_length(self.G, self.hubs[self.gateway]["node"], weight="length")
         self.base_hosp = nx.multi_source_dijkstra_path_length(self.G, set(self.hospitals.node), weight="length")
         self.update()
 
@@ -101,7 +104,7 @@ class Network:
                                                              if not H.has_edge(a, b)))}
         self.hosp_now = nx.multi_source_dijkstra_path_length(H, set(self.hospitals.node), weight="length") \
             if len(self.hospitals) else {}
-        self.gw_reach = set(lengths)
+        self.gw_reach = set(lengths); self.now_gw = lengths
         self._prioritise()
 
     def _prioritise(self):
@@ -112,20 +115,23 @@ class Network:
         base = v.node.map(self.base_hosp); now = v.node.map(self.hosp_now)
         v["hosp_km_base"] = base / 1000; v["hosp_km_now"] = now / 1000
         v["cut_off"] = ~v.node.isin(self.gw_reach)
-        detour = (now / base).replace([np.inf], np.nan)
-        iso = np.where(v.cut_off | now.isna(), 1.0, np.clip((detour.fillna(1) - 1), 0, 1) * 0.7 + 0.3)
+        gb = v.node.map(self.base_gw); gn = v.node.map(self.now_gw)
+        ratio = (gn / gb).replace([np.inf], np.nan)
+        v["access_loss"] = np.where(v.cut_off, 1.0, np.clip(ratio.fillna(1) - 1, 0, 1))
+        v["detour_pct"] = np.where(v.cut_off, np.nan, (ratio - 1) * 100)
         hosp = np.clip(v.hosp_km_now.fillna(60) / 30, 0, 1)
         popf = np.log10(v["pop"] + 1) / 5
-        v["isolation"] = iso; v["hospital_factor"] = hosp; v["pop_factor"] = popf
-        v["priority"] = v.risk_score * popf * (0.5 + 0.5 * iso) * (0.5 + 0.5 * hosp)
+        v["isolation"] = v.access_loss; v["hospital_factor"] = hosp; v["pop_factor"] = popf
+        v["need"] = np.maximum(v.risk_score, v.access_loss)
+        v["priority"] = v.need * popf * (0.5 + 0.5 * hosp)
         self.prio = v.sort_values("priority", ascending=False)
 
     # ------------------------------------------------------------ API views
     def write_static_geojson(self, path):
         """Static road geometry (feature id = edge index); risk levels are sent separately via /api/roads."""
         feats = [{"type": "Feature", "id": int(r.Index),
-                  "properties": {"name": _s(r.name), "ref": _s(r.ref), "highway": _s(r.highway)},
-                  "geometry": {"type": "LineString", "coordinates": [[round(x, 5), round(y, 5)] for x, y in r.geometry.simplify(0.0001).coords]}}
+                  "properties": {},
+                  "geometry": {"type": "LineString", "coordinates": [[round(x, 4), round(y, 4)] for x, y in r.geometry.simplify(0.0002).coords]}}
                  for r in self.edges.itertuples()]
         path.write_text(json.dumps({"type": "FeatureCollection", "features": feats}, separators=(",", ":")))
 
@@ -160,22 +166,22 @@ class Network:
                 "edges_total": len(self.edges), "rule": f"edge blocked if any cell it crosses is {LEVELS[BLOCK_LEVEL]} or above"}
 
     def priority_table(self, limit=50):
-        cols = ["name", "place", "district", "pop", "pop_estimated", "risk_score", "risk_level", "cut_off",
+        cols = ["name", "place", "district", "pop", "pop_estimated", "risk_score", "risk_level", "cut_off", "access_loss", "detour_pct",
                 "hosp_km_base", "hosp_km_now", "isolation", "hospital_factor", "priority"]
         t = self.prio.head(limit)
         rows = []
         for r, g in zip(t[cols].to_dict("records"), t.geometry):
             r = {k: (None if isinstance(v, float) and np.isnan(v) else v) for k, v in r.items()}
-            for k in ("risk_score", "hosp_km_base", "hosp_km_now", "isolation", "hospital_factor", "priority"):
+            for k in ("risk_score", "hosp_km_base", "hosp_km_now", "isolation", "hospital_factor", "priority", "access_loss", "detour_pct"):
                 if r[k] is not None:
                     r[k] = round(float(r[k]), 3)
             r["risk_level_name"] = LEVELS[int(r["risk_level"])]
             r.update(lon=g.x, lat=g.y, pop=int(r["pop"]), cut_off=bool(r["cut_off"]), pop_estimated=bool(r["pop_estimated"]),
                      risk_level=int(r["risk_level"]))
             rows.append(r)
-        return {"rows": rows, "formula": "priority = risk_score x pop_factor x (0.5+0.5*isolation) x (0.5+0.5*hospital_factor); "
-                "pop_factor = log10(pop+1)/5; isolation = 1 if cut off from gateway else 0.3+0.7*min(1, detour_ratio-1); "
-                "hospital_factor = min(1, road km to nearest reachable hospital / 30)",
+        return {"rows": rows, "formula": "priority = need x pop_factor x (0.5 + 0.5 x hospital_factor); need = max(landslide risk score, access loss); "
+                "access loss = 1 if cut off from the Siliguri gateway, else min(1, extra route length fraction); "
+                "pop_factor = log10(pop+1)/5; hospital_factor = min(1, road km to nearest reachable hospital / 30)",
                 "population_note": "OSM population tag where present, else default by place type (estimated)"}
 
     def route(self, src, dst):

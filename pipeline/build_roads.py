@@ -10,7 +10,8 @@ from shapely.strtree import STRtree
 from common import RAW, PROC
 
 BBOX = (87.95, 26.65, 89.0, 28.2)
-PBF = str(RAW / "osm" / "ne-india.osm.pbf")
+# NE-zone extract has no West Bengal; eastern-zone adds Darjeeling/Kalimpong/Siliguri (NH10 Teesta valley)
+PBFS = [str(f) for f in (RAW / "osm" / "ne-india.osm.pbf", RAW / "osm" / "eastern-zone.osm.pbf") if f.exists()]
 CLASSES = ("motorway", "trunk", "primary", "secondary", "tertiary", "motorway_link", "trunk_link",
            "primary_link", "secondary_link", "tertiary_link", "unclassified")
 
@@ -29,9 +30,11 @@ def hav_m(coords):
 
 if __name__ == "__main__":
     where = "highway IN (" + ",".join(f"'{c}'" for c in CLASSES) + ")"
-    r = pyogrio.read_dataframe(PBF, layer="lines", where=where, bbox=BBOX)
+    parts = [pyogrio.read_dataframe(f, layer="lines", where=where, bbox=BBOX) for f in PBFS]
+    r = pd.concat(parts, ignore_index=True).drop_duplicates("osm_id")
     r["ref"] = r.other_tags.str.extract(r'"ref"=>"([^"]*)"')[0]
-    r = r[["osm_id", "name", "highway", "ref", "geometry"]].reset_index(drop=True)
+    r = gpd.GeoDataFrame(r[["osm_id", "name", "highway", "ref", "geometry"]].reset_index(drop=True), crs=4326)
+    print("PBFs:", PBFS)
     print("raw ways", len(r))
     noded = unary_union(list(r.geometry))
     segs = list(noded.geoms) if hasattr(noded, "geoms") else [noded]
@@ -48,7 +51,30 @@ if __name__ == "__main__":
     e.to_file(PROC / "roads_sikkim_edges.gpkg")
     print("edges", len(e), "total km", round(e.length_m.sum() / 1000))
 
-    places = gpd.read_file(PROC / "osm" / "places.gpkg")
+    # pilot settlements, hospitals, districts from both extracts
+    def tag(t, k):
+        import re
+        m = re.search(rf'"{k}"=>"([^"]*)"', t) if isinstance(t, str) else None
+        return m.group(1) if m else None
+    pl = pd.concat([pyogrio.read_dataframe(f, layer="points", bbox=BBOX,
+                                           where="place IN ('city','town','village','hamlet','suburb')") for f in PBFS], ignore_index=True)
+    pl = pl.drop_duplicates("osm_id")
+    pl["population"] = pd.to_numeric(pl.other_tags.map(lambda t: tag(t, "population")), errors="coerce")
+    gpd.GeoDataFrame(pl[["osm_id", "name", "place", "population", "geometry"]], crs=4326).to_file(PROC / "pilot_places.gpkg")
+    hq = "other_tags LIKE '%\"amenity\"=>\"hospital\"%' OR other_tags LIKE '%\"amenity\"=>\"clinic\"%' OR other_tags LIKE '%\"healthcare\"=>\"hospital\"%'"
+    hp = pd.concat([pyogrio.read_dataframe(f, layer="points", bbox=BBOX, where=hq) for f in PBFS], ignore_index=True).drop_duplicates("osm_id")
+    hp["amenity"] = hp.other_tags.map(lambda t: tag(t, "amenity") or tag(t, "healthcare"))
+    hy = pd.concat([pyogrio.read_dataframe(f, layer="multipolygons", bbox=BBOX, where="amenity IN ('hospital','clinic')") for f in PBFS], ignore_index=True)
+    hy["osm_id"] = hy.osm_id.fillna(hy.osm_way_id); hy = hy.drop_duplicates("osm_id")
+    hy["geometry"] = hy.geometry.representative_point()
+    h = gpd.GeoDataFrame(pd.concat([hp[["osm_id", "name", "amenity", "geometry"]], hy[["osm_id", "name", "amenity", "geometry"]]], ignore_index=True), crs=4326)
+    h.to_file(PROC / "pilot_hospitals.gpkg"); print("pilot places", len(pl), "hospitals", len(h))
+    dd = pd.concat([pyogrio.read_dataframe(f, layer="multipolygons", where="boundary='administrative' AND admin_level='5'") for f in PBFS], ignore_index=True)
+    dd = gpd.GeoDataFrame(dd[["osm_id", "name", "geometry"]], crs=4326).drop_duplicates("name")
+    region = gpd.read_file(PROC / "study_region.gpkg").union_all()
+    dd = dd[dd.intersects(region)]
+    dd.to_file(PROC / "districts_all.gpkg"); print("districts_all", len(dd), sorted(dd.name)[:5], "...")
+    places = gpd.read_file(PROC / "pilot_places.gpkg")
     hubs = {}
     for n, (lo, la) in HUBS.items():
         m = places[(places.name.str.lower() == n.lower()) & places.place.isin(["city", "town", "village"])]

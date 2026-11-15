@@ -14,7 +14,7 @@ export default function Guide({ ctx, setTab, setMode, close }: Props) {
     { label: 'Drill into Sikkim pilot', text: 'Finer 0.02° grid, OSM road network, district HQ connectivity. Purple rings = NASA GLC landslides.',
       act: () => { setMode('risk'); ctx.fly([88.5, 27.4], 8.6) } },
     { label: 'Explain a cell', text: 'Click any cell: SHAP factors, rainfall vs local percentiles, 14-day rain chart.',
-      act: () => ctx.selectCell('S_88.610_27.330') },
+      act: () => ctx.selectCell('S_88.610_27.320') },
     { label: 'Simulate heavy rainfall', text: 'Log in as officer/admin, then +150 mm/day × 3 days on the NH10 corridor. Risk rises, alerts fire.',
       act: async () => {
         if (!ctx.user) { await login('admin'); return }

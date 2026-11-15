@@ -65,7 +65,8 @@ def grid_geojson(g, res, name):
 if __name__ == "__main__":
     region = gpd.read_file(PROC / "study_region.gpkg")
     save(region, "states", 0.005, ["state"])
-    d = gpd.read_file(PROC / "osm" / "districts.gpkg")
+    f = PROC / "districts_all.gpkg"
+    d = gpd.read_file(f if f.exists() else PROC / "osm" / "districts.gpkg")
     d = d[d.intersects(region.union_all())]
     save(d, "districts", 0.003, ["name"])
     rv = gpd.read_file(PROC / "osm" / "rivers.gpkg")

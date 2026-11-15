@@ -1,7 +1,7 @@
 {
  "Siliguri": {
-  "lon": 88.3953,
-  "lat": 26.7271,
+  "lon": 88.4309916,
+  "lat": 26.716412700000003,
   "gateway": true
  },
  "Gangtok": {
@@ -35,13 +35,13 @@
   "gateway": false
  },
  "Kalimpong": {
-  "lon": 88.4695,
-  "lat": 27.0594,
+  "lon": 88.47236760000001,
+  "lat": 27.070286900000003,
   "gateway": false
  },
  "Darjeeling": {
-  "lon": 88.2627,
-  "lat": 27.041,
+  "lon": 88.263176,
+  "lat": 27.0377554,
   "gateway": false
  }
 }

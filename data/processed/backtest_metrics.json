@@ -1,0 +1,214 @@
+{
+  "calibration": {
+    "n_events": 262,
+    "params": {
+      "t0": 0.95,
+      "t1": 0.995,
+      "sm_gain": 0.3,
+      "thresholds": [
+        0.295,
+        0.87,
+        0.99
+      ],
+      "note": "calibrated on 262 non-pilot GLC events 2007-2016 vs 10322 monsoon control days: max POD at High subject to POFD <= 5 % (Moderate <= 15 %, Severe <= 1 %)"
+    },
+    "best": {
+      "t0": 0.95,
+      "thresholds": [
+        0.295,
+        0.87,
+        0.99
+      ],
+      "pod_high": 0.30916030534351147,
+      "pofd_high": 0.049602790156946325,
+      "tss_high": 0.2595575151865651
+    },
+    "grid": [
+      {
+        "t0": 0.7,
+        "thresholds": [
+          0.88,
+          0.975,
+          0.99
+        ],
+        "pod_high": 0.2862595419847328,
+        "pofd_high": 0.047374539817864755,
+        "tss_high": 0.23888500216686803
+      },
+      {
+        "t0": 0.75,
+        "thresholds": [
+          0.855,
+          0.97,
+          0.99
+        ],
+        "pod_high": 0.29389312977099236,
+        "pofd_high": 0.048052702964541755,
+        "tss_high": 0.2458404268064506
+      },
+      {
+        "t0": 0.8,
+        "thresholds": [
+          0.82,
+          0.965,
+          0.99
+        ],
+        "pod_high": 0.29770992366412213,
+        "pofd_high": 0.04785894206549118,
+        "tss_high": 0.24985098159863095
+      },
+      {
+        "t0": 0.85,
+        "thresholds": [
+          0.765,
+          0.955,
+          0.99
+        ],
+        "pod_high": 0.3015267175572519,
+        "pofd_high": 0.04785894206549118,
+        "tss_high": 0.2536677754917607
+      },
+      {
+        "t0": 0.9,
+        "thresholds": [
+          0.65,
+          0.935,
+          0.99
+        ],
+        "pod_high": 0.3015267175572519,
+        "pofd_high": 0.04795582251501647,
+        "tss_high": 0.25357089504223546
+      },
+      {
+        "t0": 0.93,
+        "thresholds": [
+          0.5,
+          0.905,
+          0.99
+        ],
+        "pod_high": 0.3053435114503817,
+        "pofd_high": 0.049602790156946325,
+        "tss_high": 0.2557407212934354
+      },
+      {
+        "t0": 0.95,
+        "thresholds": [
+          0.295,
+          0.87,
+          0.99
+        ],
+        "pod_high": 0.30916030534351147,
+        "pofd_high": 0.049602790156946325,
+        "tss_high": 0.2595575151865651
+      }
+    ],
+    "monsoon": {
+      ">=Moderate": {
+        "pod": 0.5381679389312977,
+        "pofd": 0.14929277271846542,
+        "tss": 0.38887516621283225
+      },
+      ">=High": {
+        "pod": 0.30916030534351147,
+        "pofd": 0.049602790156946325,
+        "tss": 0.2595575151865651
+      },
+      ">=Severe": {
+        "pod": 0.15648854961832062,
+        "pofd": 0.020344894400310017,
+        "tss": 0.1361436552180106
+      },
+      "n_controls": 10322
+    },
+    "all-year": {
+      ">=Moderate": {
+        "pod": 0.5381679389312977,
+        "pofd": 0.08659594985535198,
+        "tss": 0.4515719890759457
+      },
+      ">=High": {
+        "pod": 0.30916030534351147,
+        "pofd": 0.028736740597878497,
+        "tss": 0.28042356474563296
+      },
+      ">=Severe": {
+        "pod": 0.15648854961832062,
+        "pofd": 0.011764705882352941,
+        "tss": 0.1447238437359677
+      },
+      "n_controls": 10370
+    },
+    "event_trigger_pct": {
+      "p25": 0.9057343935929746,
+      "median": 0.9705381229654665,
+      "p75": 0.9939763061738602
+    },
+    "control_trigger_pct_monsoon": {
+      "median": 0.840313937020694,
+      "p90": 0.9781949792565447
+    }
+  },
+  "backtest": {
+    "full": {
+      "name": "Full model (susceptibility x rain x soil moisture)",
+      "events": 112,
+      "hits": 44,
+      "misses": 68,
+      "pod": 0.39285714285714285,
+      "alert_episodes": 512,
+      "false_alarm_episodes": 480,
+      "far": 0.9375,
+      "alert_district_days": 1459,
+      "alert_days_per_district_per_year": 16.211111111111112
+    },
+    "no_soil_moisture": {
+      "name": "Without soil moisture",
+      "events": 112,
+      "hits": 42,
+      "misses": 70,
+      "pod": 0.375,
+      "alert_episodes": 408,
+      "false_alarm_episodes": 378,
+      "far": 0.9264705882352942,
+      "alert_district_days": 1118,
+      "alert_days_per_district_per_year": 12.422222222222222
+    },
+    "no_susceptibility": {
+      "name": "Without susceptibility (constant)",
+      "events": 112,
+      "hits": 30,
+      "misses": 82,
+      "pod": 0.26785714285714285,
+      "alert_episodes": 282,
+      "false_alarm_episodes": 261,
+      "far": 0.925531914893617,
+      "alert_district_days": 680,
+      "alert_days_per_district_per_year": 7.555555555555555
+    },
+    "rain_only": {
+      "name": "Baseline: rain-only rule (any window >= 99th pct)",
+      "events": 112,
+      "hits": 45,
+      "misses": 67,
+      "pod": 0.4017857142857143,
+      "alert_episodes": 580,
+      "false_alarm_episodes": 547,
+      "far": 0.9431034482758621,
+      "alert_district_days": 1627,
+      "alert_days_per_district_per_year": 18.077777777777776
+    },
+    "districts": [
+      "Darjeeling",
+      "Gangtok",
+      "Gyalshing",
+      "Jalpaiguri",
+      "Kalimpong",
+      "Mangan",
+      "Namchi",
+      "Pakyong",
+      "Soreng"
+    ],
+    "soil_moisture_pixels": "11/23",
+    "n_cells": 2213
+  }
+}

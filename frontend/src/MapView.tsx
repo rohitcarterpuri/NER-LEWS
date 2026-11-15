@@ -65,10 +65,11 @@ export default function MapView(p: Props) {
       m.addSource('roads-ner', { type: 'geojson', data: '/data/roads_ner.geojson' })
       m.addLayer({ id: 'roads-ner', type: 'line', source: 'roads-ner', minzoom: 6, maxzoom: 8.5, paint: { 'line-color': '#6b6a66', 'line-width': 0.8 } })
       m.addSource('roads-sk', { type: 'geojson', data: '/data/roads_sikkim.geojson' })
-      m.addLayer({ id: 'roads-sk-casing', type: 'line', source: 'roads-sk', minzoom: 8, paint: { 'line-color': '#ffffff', 'line-width': ['interpolate', ['linear'], ['zoom'], 8, 2, 12, 5] } })
+      m.addLayer({ id: 'roads-sk-casing', type: 'line', source: 'roads-sk', minzoom: 10, paint: { 'line-color': '#ffffff', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 2, 13, 5], 'line-opacity': 0.7 } })
       m.addLayer({ id: 'roads-sk', type: 'line', source: 'roads-sk', minzoom: 8, paint: {
-        'line-color': ['match', ['coalesce', ['feature-state', 'lv'], 0], 0, '#52514e', 1, '#c98500', 2, '#ec835a', '#d03b3b'],
-        'line-width': ['interpolate', ['linear'], ['zoom'], 8, 1, 12, 3] } })
+        'line-color': ['match', ['coalesce', ['feature-state', 'lv'], 0], 0, '#7d7c77', 1, '#c98500', 2, '#ec835a', '#d03b3b'],
+        'line-opacity': ['match', ['coalesce', ['feature-state', 'lv'], 0], 0, 0.55, 1],
+        'line-width': ['interpolate', ['linear'], ['zoom'], 8, ['match', ['coalesce', ['feature-state', 'lv'], 0], 0, 0.6, 1.4], 12, 3] } })
       m.addLayer({ id: 'roads-blocked', type: 'line', source: 'roads-sk', minzoom: 7,
         paint: { 'line-color': '#d03b3b', 'line-width': ['interpolate', ['linear'], ['zoom'], 7, 2, 12, 5], 'line-dasharray': [1.5, 1],
           'line-opacity': ['case', ['>=', ['coalesce', ['feature-state', 'lv'], 0], 2], 1, 0] } })

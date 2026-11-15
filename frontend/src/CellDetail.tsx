@@ -45,7 +45,7 @@ function Body({ d }: { d: any }) {
     <Table size="small" sx={{ '& td, & th': { py: 0.25 } }}>
       <TableBody>
         <TableRow><TableCell>Susceptibility</TableCell><TableCell><b>{s.class}</b> (rank {s.rank.toFixed(2)} of NER cells)</TableCell></TableRow>
-        <TableRow><TableCell>Rain trigger</TableCell><TableCell>{(dy.trigger_pct * 100).toFixed(1)}th percentile of local history (driven by {dy.dominant_window_days}-day total)</TableCell></TableRow>
+        <TableRow><TableCell>Rain trigger</TableCell><TableCell>{dy.trigger_pct >= 0.999 ? '>99.9' : (dy.trigger_pct * 100).toFixed(1)}th percentile of local history (driven by {dy.dominant_window_days}-day total)</TableCell></TableRow>
         <TableRow><TableCell>Soil saturation</TableCell><TableCell>{dy.soil_saturation == null ? 'not available (neutral)' : dy.soil_saturation}</TableCell></TableRow>
       </TableBody>
     </Table>
