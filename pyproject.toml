@@ -1,0 +1,31 @@
+[project]
+name = "ner-landslide"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+    "apscheduler>=3.11.3",
+    "fastapi>=0.163.1",
+    "geopandas>=1.2.0",
+    "httpx>=0.28.1",
+    "imdlib>=0.4.0",
+    "matplotlib>=3.11.2",
+    "networkx>=3.6.1",
+    "numpy>=2.4.6",
+    "osmnx>=2.1.2",
+    "pandas>=3.1.1",
+    "passlib>=1.7.4",
+    "pydantic>=2.14.3",
+    "pyjwt>=2.15.1",
+    "pyproj>=3.7.2",
+    "pytest>=9.2.0",
+    "python-multipart>=0.0.33",
+    "rasterio>=1.4.4",
+    "requests>=2.34.2",
+    "scikit-learn>=1.9.1",
+    "shap>=0.51.0",
+    "shapely>=2.2.0",
+    "sqlalchemy>=2.1.8",
+    "uvicorn[standard]>=0.54.0",
+    "xarray>=2026.9.0",
+    "xgboost>=3.2.0",
+]
