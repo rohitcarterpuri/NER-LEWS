@@ -1,6 +1,6 @@
 """NER Landslide Early Warning System - FastAPI app (serves API + built PWA)."""
 from __future__ import annotations
-import json, logging, os, uuid, time
+import json, logging, os, threading, uuid, time
 from datetime import datetime
 from pathlib import Path
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form, Body
@@ -27,14 +27,19 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], all
 STATE: dict = {"started": time.time()}
 
 
+_recompute_lock = threading.Lock()
+
+
 def recompute_and_alert(reason: str):
-    eng = STATE["engine"]; eng.compute()
-    if "network" in STATE:
-        STATE["network"].update()
-    simulated = eng.sim is not None or any(g["simulated"] for g in eng.gauges)
-    new = alerts.evaluate(eng.districts, eng.scenario | {"reason": reason, "simulation": eng.sim}, simulated)
-    log.info("recompute (%s): %s new alerts", reason, len(new))
-    return new
+    """Serialised: scheduler ticks and API-triggered recomputes must not interleave."""
+    with _recompute_lock:
+        eng = STATE["engine"]; eng.compute()
+        if "network" in STATE:
+            STATE["network"].update()
+        simulated = eng.sim is not None or any(g["simulated"] for g in eng.gauges)
+        new = alerts.evaluate(eng.districts, eng.scenario | {"reason": reason, "simulation": eng.sim}, simulated)
+        log.info("recompute (%s): %s new alerts", reason, len(new))
+        return new
 
 
 @app.on_event("startup")
@@ -119,7 +124,7 @@ def meta():
     m = PROC / "model_metrics.json"
     return {"summary": eng.summary(), "languages": LANGS, "levels": LEVELS,
             "model_metrics": json.loads(m.read_text()) if m.exists() else None,
-            "alert_settings": alerts.settings(),
+            "alert_settings": alerts.settings(), "sim_feed": bool(db.get_setting("sim_feed", False)),
             "data_sources": [
                 {"name": "NASA Global Landslide Catalog (legacy export, 2007-2016)", "use": "training labels, backtest"},
                 {"name": "IMD 0.25 deg gridded daily rainfall 2005-2025", "use": "rain climatology, percentiles, replay"},
