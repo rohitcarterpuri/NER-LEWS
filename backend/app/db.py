@@ -22,6 +22,10 @@ CREATE TABLE IF NOT EXISTS reports (id INTEGER PRIMARY KEY, client_uuid TEXT UNI
 CREATE TABLE IF NOT EXISTS readings (id INTEGER PRIMARY KEY, sensor_id TEXT, sensor_type TEXT, lon REAL, lat REAL,
     value REAL, unit TEXT, ts TEXT, received_at TEXT, simulated INTEGER);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS risk_snapshots (id INTEGER PRIMARY KEY, ts TEXT, district TEXT, state TEXT, level INTEGER,
+    max_score REAL, n_high INTEGER, source TEXT);
+CREATE INDEX IF NOT EXISTS ix_snap_district_ts ON risk_snapshots(district, ts);
+CREATE INDEX IF NOT EXISTS ix_alerts_district ON alerts(district, id);
 """
 
 _conn = None
@@ -34,7 +38,17 @@ def conn():
         _conn = sqlite3.connect(DB_PATH, check_same_thread=False)
         _conn.row_factory = sqlite3.Row
         _conn.executescript(SCHEMA)
+        _migrate(_conn)
     return _conn
+
+
+def _migrate(c):
+    """Additive column migrations for databases created by older versions."""
+    cols = {r[1] for r in c.execute("PRAGMA table_info(alerts)")}
+    for col in ("resolved_by", "resolved_at"):
+        if col not in cols:
+            c.execute(f"ALTER TABLE alerts ADD COLUMN {col} TEXT")
+    c.commit()
 
 
 def q(sql, args=(), one=False):

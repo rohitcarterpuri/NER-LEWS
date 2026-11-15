@@ -21,6 +21,8 @@ type Props = {
 const levelColor: any = ['match', ['coalesce', ['feature-state', 'v'], 0], 0, LEVEL_COLORS[0], 1, LEVEL_COLORS[1], 2, LEVEL_COLORS[2], LEVEL_COLORS[3]]
 const levelOpacity: any = ['match', ['coalesce', ['feature-state', 'v'], 0], 0, 0.07, 1, 0.45, 2, 0.62, 0.75]
 const susColor: any = ['interpolate', ['linear'], ['coalesce', ['feature-state', 's'], 0], 0, '#f0f5fc', 0.4, '#9ec5f4', 0.7, '#3987e5', 0.9, '#184f95', 1, '#0d366b']
+/** Escape untrusted text (citizen notes, OSM names) before putting it into popup HTML. */
+export const esc = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!))
 const STATUS_COL: Record<string, string> = { CONNECTED: '#0ca30c', DETOUR: '#fab219', 'CUT OFF': '#d03b3b' }
 
 export default function MapView(p: Props) {
@@ -107,13 +109,13 @@ export default function MapView(p: Props) {
       const vil = fs.find((f: any) => f.layer.id === 'villages')
       if (vil) {
         const v: any = vil.properties
-        new maplibregl.Popup().setLngLat(e.lngLat).setHTML(`<b>#${v.rank} ${v.name}</b> (${v.place})<br/>priority ${(+v.priority).toFixed(2)} · pop ${v.pop}${v.pop_estimated ? ' (est.)' : ''}<br/>${v.cut_off ? '<b style="color:#d03b3b">cut off</b>' : v.detour_pct > 1 ? 'detour +' + Math.round(v.detour_pct) + '%' : ''} · risk ${v.risk_level_name}`).addTo(m)
+        new maplibregl.Popup().setLngLat(e.lngLat).setHTML(`<b>#${esc(v.rank)} ${esc(v.name)}</b> (${esc(v.place)})<br/>priority ${(+v.priority).toFixed(2)} · pop ${v.pop}${v.pop_estimated ? ' (est.)' : ''}<br/>${v.cut_off ? '<b style="color:#d03b3b">cut off</b>' : v.detour_pct > 1 ? 'detour +' + Math.round(v.detour_pct) + '%' : ''} · risk ${esc(v.risk_level_name)}`).addTo(m)
         return
       }
       const rep = fs.find((f: any) => f.layer.id === 'reports')
       if (rep) {
         const pr: any = rep.properties
-        new maplibregl.Popup().setLngLat(e.lngLat).setHTML(`<b>Field report: ${pr.rtype}</b> (${pr.status})<br/>${pr.note || ''}<br/>${pr.photo ? `<img src="/api/uploads/${pr.photo}" style="max-width:200px;margin-top:4px"/>` : ''}`).addTo(m)
+        new maplibregl.Popup().setLngLat(e.lngLat).setHTML(`<b>Field report: ${esc(pr.rtype)}</b> (${esc(pr.status)})<br/>${esc(pr.note)}<br/>${pr.photo ? `<img src="/api/uploads/${encodeURIComponent(pr.photo)}" style="max-width:200px;margin-top:4px"/>` : ''}`).addTo(m)
         return
       }
       const s = fs.find((f: any) => f.layer.id === 'grid-S' && m.getZoom() >= 7.5) || fs.find((f: any) => f.layer.id === 'grid-N')
@@ -153,7 +155,7 @@ export default function MapView(p: Props) {
     markers.current = p.hubs.map(h => {
       const el = document.createElement('div')
       el.className = 'hub-marker'
-      el.innerHTML = `<span class="dot" style="background:${STATUS_COL[h.status] || '#898781'}"></span><span class="lbl">${h.hub}${h.status !== 'CONNECTED' ? ' · ' + h.status : ''}</span>`
+      el.innerHTML = `<span class="dot" style="background:${STATUS_COL[h.status] || '#898781'}"></span><span class="lbl">${esc(h.hub)}${h.status !== 'CONNECTED' ? ' · ' + esc(h.status) : ''}</span>`
       return new maplibregl.Marker({ element: el, anchor: 'left' }).setLngLat([h.lon, h.lat]).addTo(m)
     })
     m.setLayoutProperty('osm', 'visibility', p.onlineBasemap ? 'visible' : 'none')

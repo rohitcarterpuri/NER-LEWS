@@ -12,6 +12,8 @@ def client(tmp_path_factory):
     from backend.app import db
     db.DB_PATH = tmp_path_factory.mktemp("db") / "test.db"; db._conn = None
     os.environ["LEWS_TICK_S"] = "3600"
+    os.environ["LEWS_LIVE"] = "0"          # never hit the network in tests
+    os.environ["LEWS_LOGIN_LIMIT"] = "1000"
     from fastapi.testclient import TestClient
     from backend.app.main import app
     with TestClient(app) as c:

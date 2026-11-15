@@ -27,6 +27,30 @@ SIM_TARGETS = {
 }
 
 
+LIVE_FILE = PROC / "openmeteo_ner_live.json"
+LIVE_STALE_H = 6        # older than this -> shown as STALE
+LIVE_MAX_AGE_D = 7      # older than this -> ignored (fall back to ERA5 snapshot / proxy)
+
+
+def parse_live_payload(d: dict, pix_key: list[str]):
+    """Live Open-Meteo payload -> (past_rain [days, npix], past_days, sm_today [npix], fc_rain [3, npix], fc_days).
+    Past = all days up to and including today; forecast = the days after today. Missing values -> 0 rain / NaN SM."""
+    days, ti = d["days"], int(d["today_index"])
+    n = len(pix_key)
+    rain = np.zeros((len(days), n)); sm = np.full(n, np.nan)
+    for i, k in enumerate(pix_key):
+        rec = d["points"].get(k)
+        if rec:
+            rain[:, i] = [0.0 if v is None else v for v in rec["rain"]]
+            smv = [v for v in rec["sm"][:ti + 1] if v is not None]
+            sm[i] = smv[-1] if smv else np.nan
+    return rain[:ti + 1], days[:ti + 1], sm, rain[ti + 1:], days[ti + 1:]
+
+
+def live_age_hours(fetched_at: str, now: datetime | None = None) -> float:
+    return ((now or datetime.now()) - datetime.fromisoformat(fetched_at)).total_seconds() / 3600
+
+
 def _hav_km(lon1, lat1, lon2, lat2):
     lon1, lat1, lon2, lat2 = map(np.radians, (lon1, lat1, lon2, lat2))
     a = np.sin((lat2 - lat1) / 2) ** 2 + np.cos(lat1) * np.cos(lat2) * np.sin((lon2 - lon1) / 2) ** 2
@@ -129,8 +153,30 @@ class Engine:
         return np.nan_to_num(rain), [str(d) for d in self.imd_dates[i - NDAYS + 1:i + 1]]
 
     def set_live(self):
-        """Current conditions: Open-Meteo ERA5 recent if cached, else labelled IMD proxy."""
+        """Current conditions, best available source first:
+        1. live Open-Meteo forecast-API file (refreshed by the scheduler; past days + 3-day forecast)
+        2. ERA5 snapshot via Open-Meteo archive (~6 day latency)
+        3. labelled IMD proxy (same calendar dates, 2025)."""
         with self.lock:
+            if LIVE_FILE.exists():
+                try:
+                    d = json.loads(LIVE_FILE.read_text())
+                    age = live_age_hours(d["fetched_at"])
+                    if len(d["points"]) > 0.8 * self.npix and age <= LIVE_MAX_AGE_D * 24:
+                        rain, days, sm, fc, fdays = parse_live_payload(d, self.pix_key)
+                        self.base_rain, self.base_days, self.base_sm = rain, list(days), sm
+                        self.forecast = {"days": list(fdays), "rain": fc, "fetched": d["fetched_at"],
+                                         "source": "Open-Meteo forecast API (weather-model forecast)"}
+                        self.scenario = {"mode": "live", "as_of": days[-1], "simulated": False,
+                                         "fetched_at": d["fetched_at"], "age_hours": round(age, 1),
+                                         "stale": age > LIVE_STALE_H,
+                                         "rain_source": "Open-Meteo forecast API: weather-model analysis for the last 13 days "
+                                                        f"+ today, fetched {d['fetched_at']}",
+                                         "sm_source": "Open-Meteo model soil moisture 3-9 cm (daily mean)"}
+                        self.compute(); return
+                except Exception as e:  # corrupt / partial file -> fall back
+                    import logging; logging.getLogger("engine").warning("live file unusable: %s", e)
+            self.forecast = self._load_forecast()
             f = PROC / "openmeteo_ner_recent.json"
             d = json.loads(f.read_text()) if f.exists() else {"points": {}}
             if len(d["points"]) > 0.8 * self.npix:
@@ -144,7 +190,9 @@ class Engine:
                         smv = [v for v in p["soil_moisture_0_to_7cm_mean"] if v is not None]
                         sm[i] = smv[-1] if smv else np.nan
                 self.base_rain, self.base_days, self.base_sm = rain, days, sm
-                self.scenario = {"mode": "live", "as_of": days[-1], "simulated": False,
+                self.scenario = {"mode": "live-era5", "as_of": days[-1], "simulated": False, "stale": True,
+                                 "fetched_at": d["fetched"] + "T00:00:00",
+                                 "age_hours": round(live_age_hours(d["fetched"] + "T00:00:00"), 1),
                                  "rain_source": f"ERA5 reanalysis via Open-Meteo archive (fetched {d['fetched']}, ~6 day latency)",
                                  "sm_source": "ERA5 0-7 cm soil moisture via Open-Meteo"}
             else:

@@ -1,20 +1,25 @@
 """NER Landslide Early Warning System - FastAPI app (serves API + built PWA)."""
 from __future__ import annotations
-import json, logging, os, threading, uuid, time
+import asyncio, json, logging, os, threading, uuid, time
+from collections import defaultdict, deque
 from datetime import datetime
 from pathlib import Path
-from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form, Body
+from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form, Body, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from apscheduler.schedulers.background import BackgroundScheduler
 
 from . import db, alerts
+from . import live as live_feed
 from .auth import hash_pw, check_pw, make_token, current_user, require
 from .engine import Engine, PROC, ROOT, LEVELS, SIM_TARGETS
 from .i18n import LANGS, render_all
 from .seed import seed
+from . import exports
+from .i18n import ADVICE, LEVEL_NAMES
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 log = logging.getLogger("lews")
@@ -25,6 +30,52 @@ WEB = PROC / "web"
 app = FastAPI(title="NER Landslide Early Warning System", version="0.1")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 STATE: dict = {"started": time.time()}
+exports.STATE = STATE
+app.include_router(exports.router)
+MAX_BODY = int(os.getenv("LEWS_MAX_BODY_BYTES", str(10 * 1024 * 1024)))
+
+# CSP: no inline/remote scripts. MUI/emotion needs inline styles; MapLibre needs blob: workers/images;
+# OSM tiles only load when the user switches the online basemap on.
+CSP = ("default-src 'self'; script-src 'self'; worker-src 'self' blob:; child-src 'self' blob:; "
+       "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org; "
+       "font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'")
+
+
+@app.middleware("http")
+async def security_and_limits(request: Request, call_next):
+    cl = request.headers.get("content-length")
+    if cl is not None:
+        try:
+            if int(cl) > MAX_BODY:
+                return JSONResponse({"detail": f"request body too large (max {MAX_BODY} bytes)"}, status_code=413)
+        except ValueError:
+            return JSONResponse({"detail": "invalid Content-Length"}, status_code=400)
+    try:
+        resp = await call_next(request)
+    except Exception:  # unhandled -> generic message + correlation id (traceback only in the log)
+        eid = uuid.uuid4().hex[:12]
+        log.exception("unhandled error [%s] %s %s", eid, request.method, request.url.path)
+        resp = JSONResponse({"detail": "internal server error", "error_id": eid}, status_code=500)
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("X-Frame-Options", "DENY")
+    resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    resp.headers.setdefault("Content-Security-Policy", CSP)
+    return resp
+
+
+# simple in-memory login throttle: N attempts per minute per client IP
+_LOGIN_HITS: dict = defaultdict(deque)
+LOGIN_LIMIT, LOGIN_WINDOW_S = int(os.getenv("LEWS_LOGIN_LIMIT", "10")), 60
+
+
+def _login_throttle(request: Request):
+    ip = request.client.host if request.client else "?"
+    q = _LOGIN_HITS[ip]; now = time.time()
+    while q and now - q[0] > LOGIN_WINDOW_S:
+        q.popleft()
+    if len(q) >= LOGIN_LIMIT:
+        raise HTTPException(429, "too many login attempts, try again in a minute", headers={"Retry-After": "60"})
+    q.append(now)
 
 
 _recompute_lock = threading.Lock()
@@ -58,6 +109,11 @@ def startup():
     recompute_and_alert("startup")
     sch = BackgroundScheduler(daemon=True)
     sch.add_job(scheduled_tick, "interval", seconds=int(os.getenv("LEWS_TICK_S", "120")), id="tick")
+    if live_feed.ENABLED:
+        sch.add_job(lambda: live_feed.refresh_live(STATE, recompute_and_alert), "interval", minutes=live_feed.REFRESH_MIN,
+                    id="live_refresh")
+        threading.Thread(target=live_feed.refresh_live, args=(STATE, recompute_and_alert), daemon=True,
+                         name="live-refresh-startup").start()
     sch.start(); STATE["scheduler"] = sch
 
 
@@ -84,7 +140,8 @@ class Login(BaseModel):
 
 
 @app.post("/api/auth/login")
-def login(b: Login):
+def login(b: Login, request: Request):
+    _login_throttle(request)
     u = db.q("SELECT * FROM users WHERE username=?", (b.username,), one=True)
     if not u or not check_pw(b.password, u["pw_hash"]):
         raise HTTPException(401, "invalid credentials")
@@ -109,10 +166,14 @@ def health():
         "frontend_built": (DIST / "index.html").exists(),
         "basemap_layers": (WEB / "states.geojson").exists(),
         "scheduler": "scheduler" in STATE and STATE["scheduler"].running,
-        "live_weather_feed": bool(eng and eng.scenario["mode"] == "live"),
+        "live_weather_feed": bool(eng and eng.scenario["mode"] == "live" and not eng.scenario.get("stale")),
         "forecast_cached": bool(eng and eng.forecast is not None),
     }
     return {"ok": all(checks[k] for k in ("api", "database", "engine")), "checks": checks,
+            "live_data": {"mode": eng.scenario["mode"] if eng else None, "as_of": eng.scenario.get("as_of") if eng else None,
+                          "fetched_at": eng.scenario.get("fetched_at") if eng else None,
+                          "age_hours": eng.scenario.get("age_hours") if eng else None,
+                          "refresh_every_min": live_feed.REFRESH_MIN if live_feed.ENABLED else None, **live_feed.STATUS},
             "uptime_s": int(time.time() - STATE["started"]), "last_tick": STATE.get("last_tick"),
             "network_error": STATE.get("network_error"),
             "counts": {t: db.q(f"SELECT COUNT(*) n FROM {t}", one=True)["n"] for t in ("alerts", "outbox", "reports", "readings", "users")}}
@@ -200,10 +261,70 @@ def replay(day: str = Body(..., embed=True), user=Depends(require("officer"))):
     return {"summary": STATE["engine"].summary(), "new_alerts": new}
 
 
+@app.post("/api/live/refresh")
+def live_refresh(user=Depends(require("officer"))):
+    """Fetch fresh Open-Meteo data now (takes ~3-4 min for all NER pixels because requests are paced)."""
+    res = live_feed.refresh_live(STATE, recompute_and_alert)
+    return {"result": res, "summary": STATE["engine"].summary()}
+
+
+@app.get("/api/districts/{name}/history")
+def district_history(name: str, days: int = 7):
+    from datetime import timedelta
+    cutoff = (datetime.now() - timedelta(days=int(days))).isoformat(timespec="seconds")
+    rows = db.q("SELECT ts, level, max_score, n_high FROM risk_snapshots WHERE district=? AND ts >= ? ORDER BY ts",
+                (name, cutoff))
+    return {"district": name, "rows": rows, "note": "one point per live data refresh (simulations/replays excluded)"}
+
+
 @app.post("/api/live")
 def live(user=Depends(require("officer"))):
     STATE["engine"].set_live()
     return {"summary": STATE["engine"].summary(), "new_alerts": recompute_and_alert("live")}
+
+
+_EVENTS_CACHE: list | None = None
+
+
+@app.get("/api/events")
+def glc_events():
+    """All NASA Global Landslide Catalog events (2007-2016) inside the NER study region."""
+    global _EVENTS_CACHE
+    if _EVENTS_CACHE is None:
+        import geopandas as gpd
+        ev = gpd.read_file(PROC / "glc_events_ner.gpkg")
+        nn = lambda v: None if v is None or (isinstance(v, float) and v != v) else v   # NaN -> null
+        _EVENTS_CACHE = [{"event_id": int(r.event_id), "date": str(r.date)[:10], "title": nn(r.event_title),
+                          "state": nn(r.state), "accuracy": nn(r.location_accuracy), "trigger": nn(r.landslide_trigger),
+                          "size": nn(r.landslide_size),
+                          "fatalities": None if r.fatality_count != r.fatality_count else int(r.fatality_count),
+                          "source": r.source_link if isinstance(r.source_link, str) else None,
+                          "lon": float(r.longitude), "lat": float(r.latitude)} for r in ev.itertuples()]
+    return {"source": "NASA Global Landslide Catalog (legacy export, 2007-2016)", "events": _EVENTS_CACHE}
+
+
+@app.get("/api/point")
+def risk_at_point(lat: float, lon: float, lang: str = "en"):
+    """'Is my location at risk?' - nearest cell (Sikkim pilot grid if inside it, else NER grid) + advice."""
+    import numpy as np
+    eng = STATE["engine"]
+    best = None
+    for g, tol in (("S", 0.015), ("N", 0.04)):
+        df = eng.grids[g]
+        d2 = (df.lon.values - lon) ** 2 + (df.lat.values - lat) ** 2
+        i = int(np.argmin(d2))
+        if float(np.sqrt(d2[i])) <= tol:
+            best = (g, i); break
+    if best is None:
+        return {"inside": False, "message": "Location is outside the monitored North-East region."}
+    g, i = best
+    lv = int(eng.results[g]["level"][i]); lang = lang if lang in LEVEL_NAMES else "en"
+    detail = eng.cell_detail(eng.grids[g].cell_id.iloc[i])
+    return {"inside": True, "cell_id": detail["cell_id"], "district": detail["district"], "state": detail["state"],
+            "level": lv, "level_name": LEVEL_NAMES[lang][lv], "score": detail["dynamic"]["score"],
+            "advice": ADVICE[lang][lv] if lv >= 1 else "No elevated landslide risk now.",
+            "susceptibility_class": detail["susceptibility"]["class"], "scenario": eng.scenario,
+            "simulated": eng.sim is not None}
 
 
 @app.get("/api/backtest-events")
@@ -213,13 +334,60 @@ def backtest_events():
 
 
 # ------------------------------------------------------------------ alerts
+def _alert_row(r):
+    r["messages"] = json.loads(r["messages"]); r["scenario"] = json.loads(r["scenario"] or "{}")
+    r["level_name"] = LEVELS[r["level"]]
+    r["status"] = ("resolved" if r.get("resolved_at") else "info" if r["kind"] == "clear"
+                   else "acknowledged" if r.get("acknowledged_at") else "active")
+    return r
+
+
 @app.get("/api/alerts")
-def list_alerts(limit: int = 50):
-    rows = db.q("SELECT * FROM alerts ORDER BY id DESC LIMIT ?", (limit,))
-    for r in rows:
-        r["messages"] = json.loads(r["messages"]); r["scenario"] = json.loads(r["scenario"] or "{}")
-        r["level_name"] = LEVELS[r["level"]]
-    return rows
+def list_alerts(limit: int = 50, status: str = "all"):
+    where = {"all": "", "active": " WHERE resolved_at IS NULL AND kind != 'clear'",
+             "resolved": " WHERE resolved_at IS NOT NULL"}.get(status)
+    if where is None:
+        raise HTTPException(400, "status must be all|active|resolved")
+    return [_alert_row(r) for r in db.q(f"SELECT * FROM alerts{where} ORDER BY id DESC LIMIT ?", (limit,))]
+
+
+@app.get("/api/alerts/stream")
+async def alert_stream(request: Request, last_id: int | None = None, once: bool = False):
+    """Server-Sent Events: pushes each new alert as it is written (polls the DB every 2 s, so it also sees alerts
+    created by scheduler threads). Public, like GET /api/alerts. `once=1` returns after one poll (tests)."""
+    hdr = request.headers.get("last-event-id")
+    if last_id is None and hdr and hdr.isdigit():
+        last_id = int(hdr)
+    if last_id is None:
+        last_id = (await run_in_threadpool(db.q, "SELECT MAX(id) AS m FROM alerts", (), True))["m"] or 0
+
+    async def gen():
+        nonlocal last_id
+        yield "retry: 3000\n\n"
+        idle = 0
+        while True:
+            rows = await run_in_threadpool(db.q, "SELECT * FROM alerts WHERE id > ? ORDER BY id", (last_id,))
+            for r in rows:
+                last_id = r["id"]
+                yield f"id: {r['id']}\nevent: alert\ndata: {json.dumps(_alert_row(r), ensure_ascii=False)}\n\n"
+            if once or await request.is_disconnected():
+                break
+            idle += 1
+            if idle % 10 == 0:
+                yield ": keep-alive\n\n"
+            await asyncio.sleep(2)
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.post("/api/alerts/{aid}/resolve")
+def resolve(aid: int, user=Depends(require("admin"))):
+    if not db.q("SELECT 1 FROM alerts WHERE id=?", (aid,), one=True):
+        raise HTTPException(404, "alert not found")
+    now = datetime.now().isoformat(timespec="seconds")
+    db.x("UPDATE alerts SET resolved_by=?, resolved_at=?, acknowledged_by=COALESCE(acknowledged_by, ?), "
+         "acknowledged_at=COALESCE(acknowledged_at, ?) WHERE id=?", (user["username"], now, user["username"], now, aid))
+    return {"ok": True}
 
 
 @app.post("/api/alerts/{aid}/ack")
