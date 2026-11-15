@@ -4,7 +4,7 @@
 1. `.\make seed` then `.\make demo` → wait for `Uvicorn running on http://0.0.0.0:8000`.
 2. Open Chrome at http://localhost:8000 **once while the server is up** (this primes the offline cache).
 3. Log in as **admin / admin123** (top right → "admin" quick button).
-4. System tab → all health chips green except `live weather feed` / `forecast cached` (expected offline).
+4. System tab → all health chips green except `forecast cached` (Open-Meteo forecast was rate-limited; see DECISIONS D15).
 5. Close other tabs; zoom browser to 100 %. Turn Wi-Fi OFF to prove it runs offline.
 
 ---
@@ -39,11 +39,14 @@ Point at: dark blue = high susceptibility (Indo-Burman ranges, Sikkim, Meghalaya
 
 > "This is a simulated cloudburst over the NH10 Teesta valley - clearly labelled SIMULATED everywhere."
 
-Point at: red/orange cells appear; top bar shows **SIMULATED DATA**; snackbar "new alerts".
-*Overview tab* → alerts for **Kalimpong (Severe)** and **Darjeeling (High)**.
+Point at: red/orange cells appear; top bar shows **SIMULATED DATA**; snackbar "2 new alert(s)".
+*Overview tab* → High alerts for **Kalimpong** and **Darjeeling**.
 
-> "Alerts fire when a district crosses High. They are de-duplicated - running the same simulation again sends
-> nothing new inside the 6-hour cooldown - but an escalation from High to Severe goes out immediately."
+*Click **Run simulation** again (same values)* → snackbar shows no new alerts.
+> "De-duplication: same situation inside the 6-hour cooldown, so nobody gets spammed."
+
+*Slide to **250 mm/day** → Run simulation* → **Kalimpong escalates to Severe** immediately.
+> "Escalation bypasses the cooldown. When the rain clears, an all-clear notice is logged."
 
 ### 4. Multilingual alert (20 s)
 *Language selector → **नेपाली** (Nepali), then **বাংলা** / **हिन्दी** / **Mizo**.*
@@ -81,9 +84,9 @@ Show "Offline queue on this device (1)". Turn Force offline **off** → **Sync n
 > "Same corridor, real IMD rainfall on 19 Aug 2010 - NASA's catalogue records NH31A (today's NH10) near Teesta Bazar
 > blocked, cutting off Sikkim and Kalimpong. Our system raises Kalimpong to High that day."
 
-> "Across 10 years of Sikkim/Darjeeling (112 documented events, never used for training) we catch **39 %** of events
-> on the day or day before, with about **16 alert-days per district per year**. A plain rain-only rule catches 40 %
-> but needs 18 alert-days. So: honest, useful screening - not a perfect predictor. Most misses are events reported
+> "Across 10 years of Sikkim/Darjeeling (112 documented events, never used for training) we catch **46 %** of events
+> on the day or day before, with about **19 alert-days per district per year**. A plain rain-only rule with the same
+> alert budget catches 40 %. So: honest, useful screening - not a perfect predictor. Most misses are events reported
 > with 25-50 km location error, or local cloudbursts that 25 km gridded rainfall can't see."
 
 *Click **Current** to return; System tab → **Reset demo**.*

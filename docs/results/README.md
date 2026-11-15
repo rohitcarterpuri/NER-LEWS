@@ -40,17 +40,18 @@ At a fixed operating point (top 20 % of cells flagged), XGBoost recalls 69 % of 
 
 | Variant | Events | Hits | POD | Alert-days per district per year | FAR (upper bound) |
 |---|---|---|---|---|---|
-| **Full model** (susceptibility × rain × soil moisture) | 112 | 44 | **0.39** | 16.2 | 0.94 |
+| **Full model** (susceptibility × rain × soil moisture) | 112 | 51 | **0.46** | 18.6 | 0.94 |
 | Without soil moisture | 112 | 42 | 0.38 | 12.4 | 0.93 |
-| Without susceptibility | 112 | 30 | 0.27 | 7.6 | 0.93 |
+| Without susceptibility | 112 | 41 | 0.37 | 11.6 | 0.93 |
 | Rain-only rule (≥ 99th pct) | 112 | 45 | 0.40 | 18.1 | 0.94 |
 
 Hit = district at High or above on the event day or the day before. Timeline: `backtest_timeline.png`.
 
 **Interpretation**
-- The full model matches the rain-only rule's detection rate (0.39 vs 0.40) with ~10 % fewer alert-days; susceptibility
-  adds clear value over a constant (0.27 → 0.39 POD).
-- Soil moisture adds little (ERA5 for only 11 of 23 pixels in the pilot).
+- At about the same alert frequency (18.6 vs 18.1 alert-days per district per year) the full model detects more events
+  than the rain-only rule (POD 0.46 vs 0.40). Susceptibility adds value over a constant (0.37 → 0.46).
+- Soil moisture (ERA5, all 23 pilot pixels) raises POD from 0.38 to 0.46 but also raises alert-days (12.4 → 18.6):
+  part of the gain is simply more alerting. The soil-moisture weight (±15 %) was fixed a priori, not tuned.
 - False-alarm ratio is high, but GLC records only reported (mostly damaging) events, so many "false alarms" may be
   unrecorded slides. FAR is an upper bound, not a measured value.
 - Weak points: events with 25-50 km location error, and short local cloudbursts invisible to 25 km gridded rain.

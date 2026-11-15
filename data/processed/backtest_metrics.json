@@ -152,14 +152,14 @@
     "full": {
       "name": "Full model (susceptibility x rain x soil moisture)",
       "events": 112,
-      "hits": 44,
-      "misses": 68,
-      "pod": 0.39285714285714285,
-      "alert_episodes": 512,
-      "false_alarm_episodes": 480,
-      "far": 0.9375,
-      "alert_district_days": 1459,
-      "alert_days_per_district_per_year": 16.211111111111112
+      "hits": 51,
+      "misses": 61,
+      "pod": 0.45535714285714285,
+      "alert_episodes": 572,
+      "false_alarm_episodes": 536,
+      "far": 0.9370629370629371,
+      "alert_district_days": 1677,
+      "alert_days_per_district_per_year": 18.633333333333333
     },
     "no_soil_moisture": {
       "name": "Without soil moisture",
@@ -176,14 +176,14 @@
     "no_susceptibility": {
       "name": "Without susceptibility (constant)",
       "events": 112,
-      "hits": 30,
-      "misses": 82,
-      "pod": 0.26785714285714285,
-      "alert_episodes": 282,
-      "false_alarm_episodes": 261,
-      "far": 0.925531914893617,
-      "alert_district_days": 680,
-      "alert_days_per_district_per_year": 7.555555555555555
+      "hits": 41,
+      "misses": 71,
+      "pod": 0.36607142857142855,
+      "alert_episodes": 421,
+      "false_alarm_episodes": 390,
+      "far": 0.9263657957244655,
+      "alert_district_days": 1044,
+      "alert_days_per_district_per_year": 11.6
     },
     "rain_only": {
       "name": "Baseline: rain-only rule (any window >= 99th pct)",
@@ -208,7 +208,7 @@
       "Pakyong",
       "Soreng"
     ],
-    "soil_moisture_pixels": "11/23",
+    "soil_moisture_pixels": "23/23",
     "n_cells": 2213
   }
 }

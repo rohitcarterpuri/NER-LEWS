@@ -19,13 +19,13 @@ Note: thresholds were chosen on these same training events (in-sample for the ca
 
 ## 2. Sikkim + Darjeeling-Kalimpong hills backtest, 2007-2016 (out-of-sample)
 
-2213 cells, districts: Darjeeling, Gangtok, Gyalshing, Jalpaiguri, Kalimpong, Mangan, Namchi, Pakyong, Soreng. Soil moisture available for 11/23 IMD pixels (rest neutral).
+2213 cells, districts: Darjeeling, Gangtok, Gyalshing, Jalpaiguri, Kalimpong, Mangan, Namchi, Pakyong, Soreng. Soil moisture available for 23/23 IMD pixels (rest neutral).
 
 | Variant | Events | Hits | Misses | POD | Alert episodes | False-alarm episodes | FAR | Alert days / district / year |
 |---|---|---|---|---|---|---|---|---|
-| Full model (susceptibility x rain x soil moisture) | 112 | 44 | 68 | 0.39 | 512 | 480 | 0.94 | 16.2 |
+| Full model (susceptibility x rain x soil moisture) | 112 | 51 | 61 | 0.46 | 572 | 536 | 0.94 | 18.6 |
 | Without soil moisture | 112 | 42 | 70 | 0.38 | 408 | 378 | 0.93 | 12.4 |
-| Without susceptibility (constant) | 112 | 30 | 82 | 0.27 | 282 | 261 | 0.93 | 7.6 |
+| Without susceptibility (constant) | 112 | 41 | 71 | 0.37 | 421 | 390 | 0.93 | 11.6 |
 | Baseline: rain-only rule (any window >= 99th pct) | 112 | 45 | 67 | 0.40 | 580 | 547 | 0.94 | 18.1 |
 
 Hit = alert (district level >= High) in the event's district on the event day or the day before.
@@ -36,7 +36,7 @@ FAR = share of alert episodes with no GLC-reported landslide in that district (u
 | Date | Event (GLC title) | District | Location accuracy | Result |
 |---|---|---|---|---|
 | 2007-04-11 | Sikkim, 13 km north of Gangtok | Mangan | 5km | miss |
-| 2007-05-23 | Pangthang, on road b/t Gangtok and North Sikkim | Gangtok | 50km | miss |
+| 2007-05-23 | Pangthang, on road b/t Gangtok and North Sikkim | Gangtok | 50km | HIT |
 | 2007-07-16 | Bardang near Singtam | Namchi | 25km | HIT |
 | 2007-08-02 | Kurseong | Darjeeling | 25km | HIT |
 | 2007-08-25 | Hattisurey in Kalimpong, on National Highway 31A | Darjeeling | 25km | miss |
@@ -47,7 +47,7 @@ FAR = share of alert episodes with no GLC-reported landslide in that district (u
 | 2007-09-09 | Hingdam village in South Sikkim | Namchi | 50km | HIT |
 | 2007-09-10 | Rhodong village near Rhey in East Sikkim | Gangtok | 10km | HIT |
 | 2007-09-11 | National Highway 31A, between Singtam and Rangpo | Pakyong | 5km | HIT |
-| 2007-09-18 | Geyzing-Jorethang road and Naya Bazar-Legship road | Namchi | 50km | miss |
+| 2007-09-18 | Geyzing-Jorethang road and Naya Bazar-Legship road | Namchi | 50km | HIT |
 | 2007-09-20 | Multiple places along 31A, Tarkhola area in Kalimpong district and Sevoke in WB | Kalimpong | 50km | miss |
 | 2008-06-20 | Kurseong sub division | Darjeeling | 25km | HIT |
 | 2008-06-29 | Kurseong sub division, Mamring | Darjeeling | 5km | miss |
@@ -63,10 +63,10 @@ FAR = share of alert episodes with no GLC-reported landslide in that district (u
 | 2009-07-22 | Kerseong, West Bengal  | Darjeeling | 10km | miss |
 | 2009-07-22 | Gayabari,  West Bengal  | Darjeeling | 10km | miss |
 | 2009-08-16 | Kerseong, Sub-division, Siliguri district, West Bengal | Darjeeling | 5km | HIT |
-| 2009-08-16 | Katare village, 80 km from Kalimpong | Kalimpong | exact | miss |
+| 2009-08-16 | Katare village, 80 km from Kalimpong | Kalimpong | exact | HIT |
 | 2009-08-16 | Phagutar near Mahanadi, 12km from Kurseong, Siliguri district, Darjeeling | Darjeeling | 5km | HIT |
 | 2009-08-16 | Malutar tea estate, Darjeeling, West Bengal | Darjeeling | 5km | HIT |
-| 2009-08-16 | Kalimpong, Darjeeling, West Bengal | Kalimpong | 25km | miss |
+| 2009-08-16 | Kalimpong, Darjeeling, West Bengal | Kalimpong | 25km | HIT |
 | 2009-08-19 | Sombaria, West Sikkim | Gyalshing | 10km | HIT |
 | 2009-08-20 | Melli Chalisey, Sikkim | Namchi | 5km | HIT |
 | 2009-08-20 | (Okai Tea Garden) Mirik, Darjeeling, West Bengal | Darjeeling | 1km | HIT |
@@ -88,7 +88,7 @@ FAR = share of alert episodes with no GLC-reported landslide in that district (u
 | 2010-08-17 | Hatisur(?), Sevok(Sevoke), Kalimpong sub-division, NH 31A between Siliguri and Gangtok, Sikkim | Kalimpong | 10km | miss |
 | 2010-08-19 | NH 31A at Likhuvir(?), near Teesta Bazar, 42nd Km marker(?), Kalimpong, West Bengal cutting off Sikkim and Kalimpong | Kalimpong | 10km | HIT |
 | 2010-08-20 | many locations around Namchi, Sikkim | Namchi | 10km | HIT |
-| 2010-08-26 | NH-31A at Topakhani tunnel(?) and fruit preservation factory(?) and Chisopani bridge(?), near Singtam and Gangtok and Rangpo, Sikkim | Gangtok | 10km | miss |
+| 2010-08-26 | NH-31A at Topakhani tunnel(?) and fruit preservation factory(?) and Chisopani bridge(?), near Singtam and Gangtok and Rangpo, Sikkim | Gangtok | 10km | HIT |
 | 2010-08-27 | Daragaon(?), Gangtok city, Sikkim | Gangtok | 5km | HIT |
 | 2010-09-04 | 17th mile(?), Jawaharlal Nehru Marg hwy, between Gangtok and Nathu La, Sikkim | Gangtok | 10km | miss |
 | 2011-06-17 | National HWY 31A, Birik (cut off Sikkim) | Mangan | unknown | miss |
@@ -112,10 +112,10 @@ FAR = share of alert episodes with no GLC-reported landslide in that district (u
 | 2012-09-16 | Namchi to Phongla, Namchi to Melli ,Namchi to Sumbuk | Namchi | 5km | HIT |
 | 2012-09-19 |  Chungthang and Pegong. Houses, between Rangma and Chungthang  | Mangan | 10km | miss |
 | 2012-09-19 | North Skkimm Hwy between, Chungthang and Mangan, North Skimm (9 landslides) | Mangan | 10km | miss |
-| 2013-06-08 | 15 Km From Gangtok, Himalayans | Gangtok | 25km | miss |
+| 2013-06-08 | 15 Km From Gangtok, Himalayans | Gangtok | 25km | HIT |
 | 2013-06-27 | Near Changu Lake, 15Km Away From Nathu La, On India-China Border In Eastern Sikkim | Gangtok | 1km | miss |
 | 2013-09-01 | Tamabong Village In Sikkim State | Gyalshing | 50km | miss |
-| 2013-09-07 | 14 Milestone Of J N Marg Near Kyangnosola (East Sikkim) | Gangtok | 25km | miss |
+| 2013-09-07 | 14 Milestone Of J N Marg Near Kyangnosola (East Sikkim) | Gangtok | 25km | HIT |
 | 2013-09-08 | Chungthang, Sikkim | Mangan | 50km | miss |
 | 2013-09-16 | Kalimpong, West Bengal | Kalimpong | 5km | miss |
 | 2014-07-15 | Kalimpong, West Bengal | Kalimpong | 1km | miss |

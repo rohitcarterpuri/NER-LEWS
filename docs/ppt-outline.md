@@ -9,7 +9,7 @@
 6. **Model + honest validation** - `susceptibility_auc_by_cv.png`: XGBoost 0.82 spatial CV vs 0.78 LR vs 0.62 slope;
    random CV 0.86 is optimistic; Sikkim hold-out 0.70.
 7. **Explainability** - SHAP summary + one cell card screenshot.
-8. **Backtest** - `backtest_timeline.png` + table: POD 0.39 at ~16 alert-days/district/yr vs rain-only 0.40 at 18;
+8. **Backtest** - `backtest_timeline.png` + table: POD 0.46 at ~19 alert-days/district/yr vs rain-only 0.40 at 18;
    FAR upper bound. Say what it is *not* (slope-scale warning).
 9. **Architecture** - system diagram; FastAPI + SQLite + React PWA + MapLibre + APScheduler + XGBoost.
 10. **Live demo** - switch to the browser (script in `docs/demo-script.md`).

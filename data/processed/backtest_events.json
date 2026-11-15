@@ -19,7 +19,7 @@
   "lat": 27.3383,
   "accuracy": "50km",
   "source": "http://www.thestatesman.net/page.arcview.php?clid=10&id=184730&usrsess=1",
-  "hit": false
+  "hit": true
  },
  {
   "event_id": 126,
@@ -140,7 +140,7 @@
   "lat": 27.2872,
   "accuracy": "50km",
   "source": "http://www.thestatesman.net/page.arcview.php?clid=10&id=198313&usrsess=1",
-  "hit": false
+  "hit": true
  },
  {
   "event_id": 274,
@@ -316,7 +316,7 @@
   "lat": 27.15977181,
   "accuracy": "exact",
   "source": "https://www.telegraphindia.com/1090817/jsp/siliguri/story_11368309.jsp",
-  "hit": false
+  "hit": true
  },
  {
   "event_id": 1093,
@@ -349,7 +349,7 @@
   "lat": 27.02459801,
   "accuracy": "25km",
   "source": "http://www.thaindian.com/newsportal/uncategorized/seven-die-in-west-bengal-landslides-lead_100233301.html",
-  "hit": false
+  "hit": true
  },
  {
   "event_id": 1102,
@@ -591,7 +591,7 @@
   "lat": 27.2319,
   "accuracy": "10km",
   "source": "http://thehimalayanbeacon.com/magazine/2010/08/28/sikkim-landslides-cut-sikkim-link-woman-disappears-swirling-flash-flood/",
-  "hit": false
+  "hit": true
  },
  {
   "event_id": 2345,
@@ -855,7 +855,7 @@
   "lat": 27.3721,
   "accuracy": "25km",
   "source": "http://www.business-standard.com/article/news-ani/tourists-stranded-due-to-landslide-in-gangtok-113060900319_1.html",
-  "hit": false
+  "hit": true
  },
  {
   "event_id": 4990,
@@ -888,7 +888,7 @@
   "lat": 27.3736,
   "accuracy": "25km",
   "source": "http://articles.timesofindia.indiatimes.com/2013-09-10/india/41936154_1_east-and-north-sikkim-chungthang-gangtok",
-  "hit": false
+  "hit": true
  },
  {
   "event_id": 5485,
