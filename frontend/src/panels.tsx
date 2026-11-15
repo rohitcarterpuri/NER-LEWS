@@ -97,7 +97,7 @@ export function SimulatePanel({ ctx }: { ctx: Ctx }) {
   const [custom, setCustom] = useState<{ lon: number; lat: number } | null>(null)
   const [radius, setRadius] = useState(15)
   const [busy, setBusy] = useState(false)
-  const [day, setDay] = useState('2012-06-14')
+  const [day, setDay] = useState('2010-08-19')
   const [feed, setFeed] = useState(false)
   const can = needRole(ctx, 'officer')
   const run = async (fn: () => Promise<any>, msg: string) => {

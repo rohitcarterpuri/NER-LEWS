@@ -138,7 +138,7 @@ export default function App() {
               <Button size="small" variant="contained" onClick={() => ctx.fly([92.9, 26.2], 5.4)}>{t('ner', lang)}</Button>
               <Button size="small" variant="contained" onClick={() => ctx.fly([88.5, 27.4], 8.6)}>{t('sikkim', lang)}</Button>
             </Box>
-            <Legend mode={mode} onlineBasemap={onlineBasemap} setOnlineBasemap={setOnlineBasemap} />
+            <Legend mode={mode} onlineBasemap={onlineBasemap} setOnlineBasemap={setOnlineBasemap} mobile={mobile} />
           </Box>
 
           <Box sx={{ width: mobile ? '100%' : 440, flex: mobile ? 1 : 'none', display: 'flex', flexDirection: 'column', minHeight: 0, borderLeft: mobile ? 0 : '1px solid #e1e0d9', bgcolor: 'background.paper' }}>
@@ -165,13 +165,16 @@ export default function App() {
   )
 }
 
-function Legend({ mode, onlineBasemap, setOnlineBasemap }: { mode: string; onlineBasemap: boolean; setOnlineBasemap: (b: boolean) => void }) {
+function Legend({ mode, onlineBasemap, setOnlineBasemap, mobile }: { mode: string; onlineBasemap: boolean; setOnlineBasemap: (b: boolean) => void; mobile: boolean }) {
+  const [open, setOpen] = useState(!mobile)
+  if (!open) return <Button size="small" variant="contained" onClick={() => setOpen(true)} sx={{ position: 'absolute', bottom: 28, right: 8, bgcolor: '#fcfcfb', color: '#0b0b0b', '&:hover': { bgcolor: '#f0efec' } }}>Legend</Button>
   const items = mode === 'susceptibility'
     ? [['#f0f5fc', 'low'], ['#9ec5f4', ''], ['#3987e5', ''], ['#184f95', ''], ['#0d366b', 'very high']]
     : [['#0ca30c', 'Low'], ['#fab219', 'Moderate'], ['#ec835a', 'High'], ['#d03b3b', 'Severe']]
   return (
     <Box sx={{ position: 'absolute', bottom: 28, right: 8, bgcolor: 'rgba(252,252,251,.94)', p: 1, borderRadius: 1, fontSize: 12, boxShadow: 1 }}>
-      <Typography variant="caption" sx={{ fontWeight: 700 }}>{mode === 'susceptibility' ? 'Susceptibility rank' : mode === 'forecast' ? 'Projected risk (+3 d)' : 'Landslide risk now'}</Typography>
+      <Box sx={{ display: 'flex', alignItems: 'center' }}><Typography variant="caption" sx={{ fontWeight: 700, flex: 1 }}>{mode === 'susceptibility' ? 'Susceptibility rank' : mode === 'forecast' ? 'Projected risk (+3 d)' : 'Landslide risk now'}</Typography>
+        <IconButton size="small" onClick={() => setOpen(false)} aria-label="hide legend" sx={{ p: 0.25, ml: 1 }}><CloseIcon sx={{ fontSize: 14 }} /></IconButton></Box>
       {items.map(([c, l]) => <Box key={c} sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}><Box sx={{ width: 14, height: 10, bgcolor: c, borderRadius: '2px' }} />{l}</Box>)}
       <Box sx={{ mt: 0.5, display: 'flex', alignItems: 'center', gap: 0.75 }}><Box sx={{ width: 14, borderTop: '3px dashed #d03b3b' }} />blocked road</Box>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}><Box sx={{ width: 14, borderTop: '3px solid #2a78d6' }} />alternate route</Box>

@@ -13,7 +13,7 @@ from ml.risk import (RiskParams, antecedent_windows, trigger_index, risk_score, 
 
 PROC = ROOT / "data" / "processed"
 NDAYS = 30   # days of rainfall history kept in state (14 needed + headroom)
-WB_HILLS = "Darjeeling-Kalimpong hills (WB)"
+WB_HILLS = "West Bengal"
 
 # Named simulation targets (lon, lat, radius_km)
 SIM_TARGETS = {

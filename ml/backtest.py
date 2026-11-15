@@ -26,7 +26,7 @@ from plotstyle import plt, SERIES, STATUS, MUTED, INK2  # noqa: E402
 
 PROC = ROOT / "data" / "processed"; RES = ROOT / "docs" / "results"
 PILOT = ["Sikkim", "West Bengal (Darjeeling hills)"]
-WB_HILLS = "Darjeeling-Kalimpong hills (WB)"
+WB_HILLS = "West Bengal"
 RNG = np.random.default_rng(7)
 
 

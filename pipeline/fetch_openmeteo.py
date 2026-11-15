@@ -35,7 +35,7 @@ def get(url, params, tag):
     f.write_text(json.dumps(data)); return data
 
 
-def batched(points, url, base, tag, size):
+def batched(points, url, base, tag, size, pause=1.5):
     res = {}
     for i in range(0, len(points), size):
         chunk = points[i:i + size]
@@ -46,7 +46,7 @@ def batched(points, url, base, tag, size):
             print("STOP:", e); break
         for (la, lo), d in zip(chunk, data):
             res[f"{la:.2f},{lo:.2f}"] = d["daily"]
-        print(f"{tag}: {min(i + size, len(points))}/{len(points)}", flush=True); time.sleep(1.5)
+        print(f"{tag}: {min(i + size, len(points))}/{len(points)}", flush=True); time.sleep(pause)
     return res
 
 
@@ -62,7 +62,7 @@ if __name__ == "__main__":
         end = date.today() - timedelta(days=6); start = end - timedelta(days=44)
         res = batched(pts, ARCHIVE, dict(start_date=str(start), end_date=str(end),
                                          daily="precipitation_sum,soil_moisture_0_to_7cm_mean", timezone="Asia/Kolkata"),
-                      "rec", 100)
+                      "rec", 40, pause=15)
     elif mode == "ner_forecast":
         res = batched(pts, FORECAST, dict(daily="precipitation_sum", hourly="soil_moisture_0_to_1cm",
                                           forecast_days=7, past_days=2, timezone="Asia/Kolkata"), "fc", 100)

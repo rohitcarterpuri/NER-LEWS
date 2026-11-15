@@ -42,7 +42,9 @@ async def run(url, out, wait, scripts, w=1440, h=900, offline_steps=()):
             await call("Page.navigate", url=url)
             await asyncio.sleep(wait)
             for i, js in enumerate(scripts):
-                if js.startswith("@offline"):
+                if js == "@reload":
+                    await call("Page.reload", ignoreCache=False); print("reloaded")
+                elif js.startswith("@offline"):
                     on = js.endswith("on")
                     await call("Network.emulateNetworkConditions", offline=on, latency=0, downloadThroughput=-1, uploadThroughput=-1)
                     print("network offline =", on)
