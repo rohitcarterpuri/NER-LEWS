@@ -35,6 +35,26 @@ Other targets: `.\make demo-lan` (phone on the same Wi-Fi; allow the Windows fir
 .\make demo
 ```
 
+## Deploy on Render (public link)
+
+One Docker web service on Render's free plan serves the project page, the live map and the API ([Dockerfile](Dockerfile),
+[render.yaml](render.yaml)). Every push to `main` redeploys.
+
+1. Sign in at [render.com](https://render.com) with GitHub.
+2. **New → Blueprint** → choose this repository → **Apply**. Render reads `render.yaml`, builds the image (about 5 min the
+   first time) and gives a URL like `https://ner-lews.onrender.com`.
+3. Optional, for NASA satellite rain: service → **Environment** → add `EARTHDATA_USERNAME` and `EARTHDATA_PASSWORD`.
+
+What to know about the free plan (DECISIONS D48):
+- It **sleeps after 15 minutes without visitors**; the next visit takes about a minute to wake it. Open the link a minute
+  before a demo.
+- **Nothing is kept across restarts**: the database (alerts, reports, sensors, road reports) is re-seeded and the weather
+  data is fetched again (3-4 min, the header shows the fallback source until then).
+- The seeded demo accounts (`admin / admin123`, ...) are public on the internet: anyone with the link can sign in, run a
+  labelled simulation or reset the demo. No real SMS is sent.
+- Open-Meteo's free limit is per IP address and Render's outgoing addresses are shared; when it is hit, the app falls back
+  to its labelled offline data.
+
 ## What each part is (one line each)
 
 - **FastAPI** (`backend/app`) – Python web framework; serves the JSON API *and* the built web app on port 8000.
