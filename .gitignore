@@ -27,3 +27,5 @@ data/.secret
 
 # design-gate tool output (screenshots, history): local only
 frontend/.taste-skill/
+# 217 MB, over GitHub's 100 MB limit; rebuilt by `make data` (pipeline/fetch_dem.py)
+data/processed/dem_ner_90m.tif
