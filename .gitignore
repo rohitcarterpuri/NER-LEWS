@@ -9,9 +9,14 @@ frontend/dist/
 *.db-journal
 .pytest_cache/
 data/processed/dem_ner_90m.tif
-data/processed/imd_ner.npz
 data/processed/osm/
 data/processed/*.gpkg
+# ...except what the server reads at runtime (~28 MB): the deployed app (Dockerfile/Render) builds from git
+!data/processed/districts_all.gpkg
+!data/processed/roads_sikkim_edges.gpkg
+!data/processed/pilot_places.gpkg
+!data/processed/pilot_hospitals.gpkg
+!data/processed/glc_events_ner.gpkg
 data/uploads/
 
 # taste-skill working files (screenshots, browser profiles); the deal histories stay tracked

@@ -1,0 +1,17 @@
+.git
+.github
+.venv
+**/__pycache__
+.pytest_cache
+**/node_modules
+frontend/dist
+frontend/.taste-skill
+data/raw
+data/cache
+data/uploads
+data/app.db*
+data/.secret
+data/processed/dem_ner_90m.tif
+data/processed/osm
+docs
+tests

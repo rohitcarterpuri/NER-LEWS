@@ -1,0 +1,18 @@
+# Render Blueprint: one free web service built from the Dockerfile.
+# Render dashboard -> New -> Blueprint -> pick this repository. Details and limits: README, "Deploy on Render".
+services:
+  - type: web
+    name: ner-lews
+    runtime: docker
+    plan: free
+    region: singapore          # nearest Render region to North-East India
+    branch: main
+    autoDeploy: true           # every push to main redeploys
+    healthCheckPath: /api/health
+    envVars:
+      - key: LEWS_SECRET       # JWT signing key; generated once by Render, stays the same across restarts
+        generateValue: true
+      - key: LEWS_TICK_S       # risk + alert re-evaluation interval
+        value: "120"
+      # Optional, add in the dashboard (Environment) for NASA IMERG satellite rain:
+      #   EARTHDATA_USERNAME, EARTHDATA_PASSWORD
