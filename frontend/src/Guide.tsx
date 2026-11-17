@@ -20,12 +20,24 @@ export default function Guide({ ctx, setTab, setMode, close }: Props) {
         if (!ctx.user) { await login('admin'); return }
         await api('/api/simulate', { method: 'POST', json: { target: 'nh10', mm_per_day: 150, days: 3 } }); await ctx.refresh(); setTab(0)
       } },
+    { label: 'Real-time sensor storm', text: 'Live tab: start the simulated storm feed. Three gauges report every 5 s; the map, district levels and alerts update by themselves within ~1 s of each reading (SSE push, no reload).',
+      act: async () => {
+        if (!ctx.user) { await login('admin'); return }
+        await api('/api/sim-feed', { method: 'POST', json: { enabled: true, mm: 180 } }); setTab(1); ctx.fly([88.55, 27.25], 8.6)
+      } },
     { label: 'Alert in chosen language', text: 'Switch the language selector (top bar) – alert text changes. Mock SMS outbox is under System.', act: () => setTab(0) },
-    { label: 'Roads flagged & rerouted', text: 'Red dashed = blocked segments; district HQs show CONNECTED / DETOUR / CUT OFF.', act: () => { setTab(2); ctx.fly([88.5, 27.25], 9.2) } },
-    { label: 'Village priority', text: 'Ranked settlements: risk × population × isolation × hospital access.', act: () => setTab(3) },
+    { label: 'Roads flagged & rerouted', text: 'Red dashed = blocked segments; district HQs show CONNECTED / DETOUR / CUT OFF.', act: () => { setTab(3); ctx.fly([88.5, 27.25], 9.2) } },
+    { label: 'Officer road report', text: 'Roads tab → "Report a road…", click a road: mark it blocked (debris seen) or open. Ground truth overrides the model; routes and village priority recompute at once. Reports expire and are ignored in replays.',
+      act: () => { setTab(3); ctx.fly([88.55, 27.25], 10) } },
+    { label: 'Did the model warn? (past landslides)', text: 'Simulate tab → "Past landslides": all 112 documented Sikkim-pilot events with backtest HIT / miss. Replay one to see the real rain of that day; the event gets a ring on the map.',
+      act: async () => {
+        if (!ctx.user) { await login('admin'); return }
+        setTab(2); const e = ctx.events.find((x: any) => x.date === '2010-08-19'); await ctx.replayEvent('2010-08-19', e?.lon, e?.lat)
+      } },
+    { label: 'Village priority', text: 'Ranked settlements: risk × population × isolation × hospital access.', act: () => setTab(4) },
     { label: 'Offline field report', text: 'Turn on "Force offline" (or DevTools → Network → Offline), submit a report with photo → queued. Turn offline off → "Sync now". Admin approves → appears on map.',
-      act: () => setTab(4) },
-    { label: 'Reset', text: 'System tab → Reset demo (admin).', act: () => setTab(5) },
+      act: () => setTab(5) },
+    { label: 'Reset', text: 'System tab → Reset demo (admin).', act: () => setTab(6) },
   ]
   return (
     <Box sx={{ p: 2 }}>

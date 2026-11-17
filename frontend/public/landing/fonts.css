@@ -1,0 +1,4 @@
+/* Inter (variable, optical size) and JetBrains Mono, self-hosted: the CSP allows no remote fonts and the page works offline.
+   Same families as the live-map app (DESIGN.md section 3). SIL OFL 1.1. */
+@font-face { font-family: "Inter"; font-style: normal; font-weight: 100 900; font-display: swap; src: url("fonts/inter-latin-opsz-normal.woff2") format("woff2"); }
+@font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 100 800; font-display: swap; src: url("fonts/jetbrains-mono-latin-wght-normal.woff2") format("woff2"); }

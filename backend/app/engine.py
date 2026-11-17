@@ -28,8 +28,34 @@ SIM_TARGETS = {
 
 
 LIVE_FILE = PROC / "openmeteo_ner_live.json"
+NOWCAST_FILE = PROC / "openmeteo_ner_nowcast.json"
+IMERG_FILE = PROC / "imerg_ner_24h.json"
 LIVE_STALE_H = 6        # older than this -> shown as STALE
 LIVE_MAX_AGE_D = 7      # older than this -> ignored (fall back to ERA5 snapshot / proxy)
+IMERG_MAX_AGE_H = 30    # IMERG 24 h total older than this (end time) is not used
+SENSOR_TTL_H = 24       # sensor readings older than this stop affecting risk
+GAUGE_R_KM = (10, 20)   # rain gauge: full weight within 10 km, tapering to 0 at 20 km
+SM_R_KM = (5, 10)       # soil-moisture probe: full weight within 5 km, tapering to 0 at 10 km
+RAIN_TYPES = {"rain_mm_24h", "rain_mm"}
+SM_TYPES = {"soil_moisture"}
+
+
+def _taper(d, r):
+    return np.clip((r[1] - d) / (r[1] - r[0]), 0, 1)
+
+
+def _parse_ts(ts) -> datetime:
+    """ISO timestamp (naive = local time, or with offset) -> naive local datetime; None/invalid -> now; future -> now."""
+    now = datetime.now()
+    if not ts:
+        return now
+    try:
+        t = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+    except ValueError:
+        return now
+    if t.tzinfo is not None:
+        t = t.astimezone().replace(tzinfo=None)
+    return min(t, now)
 
 
 def parse_live_payload(d: dict, pix_key: list[str]):
@@ -81,8 +107,10 @@ class Engine:
         self.forecast = self._load_forecast()
         self.sm_hist = self._load_sm_hist()
         self.sim_cells = {g: np.zeros((NDAYS, len(df))) for g, df in self.grids.items()}; self.sim = None
-        self.gauges: list[dict] = []
+        self.sensors: dict[str, dict] = {}     # sensor_id -> latest state (rain gauges + soil-moisture probes)
+        self.nowcast = None; self.imerg = None
         self.results: dict = {}
+        self.load_nowcast(compute=False); self.load_imerg(compute=False)
         self.set_live()
 
     # ------------------------------------------------------------ static data
@@ -247,35 +275,166 @@ class Engine:
             self.compute()
 
     def clear_sim(self):
+        """Clear the rainfall simulation and every *simulated* sensor (real sensors stay)."""
         with self.lock:
             for a in self.sim_cells.values():
                 a[:] = 0
-            self.sim = None; self.gauges = []
+            self.sim = None
+            self.sensors = {k: v for k, v in self.sensors.items() if not v["simulated"]}
             self.compute()
 
-    def add_gauge(self, lon, lat, mm, sensor_id, simulated):
-        """Gauge 24h rainfall applies to cells within 10 km (full) tapering to 0 at 20 km."""
+    # ------------------------------------------------------------ real-time inputs
+    def add_reading(self, sensor_type, sensor_id, lon, lat, value, ts=None, simulated=True) -> bool:
+        """Update in-memory sensor state. Returns True if the reading feeds the risk model.
+        rain_mm_24h: rolling 24 h total reported by the gauge; rain_mm: increment since the gauge's previous report
+        (tipping bucket), summed over the last 24 h here; soil_moisture: volumetric m3/m3 (values > 1 read as %)."""
+        if sensor_type not in RAIN_TYPES | SM_TYPES:
+            return False
+        t = _parse_ts(ts); value = float(value)
         with self.lock:
-            self.gauges.append({"lon": lon, "lat": lat, "mm": float(mm), "sensor_id": sensor_id, "simulated": simulated})
+            s = self.sensors.get(sensor_id)
+            if s is None or s["type"] != sensor_type:
+                s = self.sensors[sensor_id] = {"sensor_id": sensor_id, "type": sensor_type, "events": []}
+            s.update(lon=float(lon), lat=float(lat), simulated=bool(simulated), last_ts=max(t, s.get("last_ts", t)))
+            if sensor_type == "rain_mm":
+                s["events"].append((t, max(value, 0.0)))
+            elif sensor_type == "rain_mm_24h":
+                s["events"] = [(t, max(value, 0.0))]
+            else:
+                s["events"] = [(t, value / 100 if value > 1 else value)]
+        return True
+
+    def drop_sensors(self, simulated_only=True):
+        with self.lock:
+            self.sensors = {k: v for k, v in self.sensors.items() if simulated_only and not v["simulated"]}
+
+    def add_gauge(self, lon, lat, mm, sensor_id, simulated):
+        """Back-compat: a rolling 24 h rain total from a gauge."""
+        self.add_reading("rain_mm_24h", sensor_id, lon, lat, mm, None, simulated)
+
+    def active_sensors(self, now=None):
+        """Sensors with a reading inside the TTL, with their current value (24 h rain mm or soil moisture)."""
+        now = now or datetime.now(); cut = now - timedelta(hours=SENSOR_TTL_H)
+        out = []
+        with self.lock:
+            items = list(self.sensors.values())
+        for s in items:
+            ev = [(t, v) for t, v in s["events"] if t > cut]
+            if s["type"] == "rain_mm":
+                s["events"] = ev                         # drop expired increments
+            if not ev:
+                continue
+            val = sum(v for _, v in ev) if s["type"] == "rain_mm" else ev[-1][1]
+            out.append({"sensor_id": s["sensor_id"], "type": s["type"], "lon": s["lon"], "lat": s["lat"],
+                        "simulated": s["simulated"], "last_ts": s["last_ts"].isoformat(timespec="seconds"),
+                        "value": round(float(val), 3),
+                        "kind": "rain24h_mm" if s["type"] in RAIN_TYPES else "soil_moisture"})
+        return out
+
+    @property
+    def gauges(self):
+        """Active rain sensors (kept for callers that check for gauges/simulation)."""
+        return [s for s in self.active_sensors() if s["kind"] == "rain24h_mm"]
+
+    def load_nowcast(self, compute=True):
+        """Hourly Open-Meteo rain for a 0.5 deg pixel subsample -> per-pixel 'today' total. Each pixel takes the
+        today value of its nearest sampled pixel *as a change* relative to that sample's value in the full refresh
+        (so the 0.25 deg spatial pattern of the full refresh is kept)."""
+        with self.lock:
+            self.nowcast = None
+            if NOWCAST_FILE.exists():
+                try:
+                    d = json.loads(NOWCAST_FILE.read_text())
+                    keys = [k for k in self.pix_key if k in d["points"]]
+                    if keys:
+                        idx = np.array([self.pix_key.index(k) for k in keys])
+                        nn = cKDTree(np.c_[self.pix_lon[idx], self.pix_lat[idx]]).query(np.c_[self.pix_lon, self.pix_lat])[1]
+                        self.nowcast = {"day": d["day"], "hour": d.get("hour"), "fetched_at": d["fetched_at"],
+                                        "source": d.get("source", "Open-Meteo hourly"), "n_points": len(keys),
+                                        "sample_idx": idx[nn],     # nearest sampled pixel for every pixel
+                                        "today": np.array([d["points"][k]["today_mm"] for k in keys])[nn],
+                                        "last3h": np.array([d["points"][k]["last3h_mm"] for k in keys])[nn]}
+                except Exception as e:
+                    import logging; logging.getLogger("engine").warning("nowcast file unusable: %s", e)
+            if compute and self.results:
+                self.compute()
+
+    def load_imerg(self, compute=True):
+        with self.lock:
+            self.imerg = None
+            if IMERG_FILE.exists():
+                try:
+                    d = json.loads(IMERG_FILE.read_text())
+                    v = np.array([d["points"].get(k, np.nan) for k in self.pix_key], dtype=float)
+                    self.imerg = {"rain24": v, "end_utc": d["end_utc"], "fetched_at": d["fetched_at"],
+                                  "halfhours": d.get("halfhours"), "source": d.get("source", "NASA GPM IMERG Early"),
+                                  "n_points": int(np.isfinite(v).sum())}
+                except Exception as e:
+                    import logging; logging.getLogger("engine").warning("IMERG file unusable: %s", e)
+            if compute and self.results:
+                self.compute()
+
+    def _imerg_age_h(self):
+        end = datetime.fromisoformat(self.imerg["end_utc"])
+        return (datetime.now(end.tzinfo) - end).total_seconds() / 3600
+
+    def overlay_status(self):
+        """Which real-time overlays are currently applied to today's rain (only in live mode)."""
+        live = self.scenario.get("mode") == "live"
+        nc = self.nowcast; im = self.imerg
+        nc_used = bool(live and nc and nc["day"] == self.base_days[-1] and nc["fetched_at"] >= self.scenario.get("fetched_at", ""))
+        im_used = bool(live and im and self._imerg_age_h() <= IMERG_MAX_AGE_H)
+        return {
+            "nowcast": None if nc is None else {"used": nc_used, "day": nc["day"], "hour": nc["hour"], "fetched_at": nc["fetched_at"],
+                                                "n_points": nc["n_points"], "source": nc["source"]},
+            "imerg": None if im is None else {"used": im_used, "end_utc": im["end_utc"], "fetched_at": im["fetched_at"],
+                                              "age_h": round(self._imerg_age_h(), 1), "halfhours": im["halfhours"],
+                                              "n_points": im["n_points"], "source": im["source"]},
+        }
+
+    def _effective_base(self):
+        """Per-pixel daily rain after the real-time overlays (live mode only):
+        1. nowcast replaces today's total (change at the nearest sampled pixel, added to the full-refresh value);
+        2. IMERG last-24 h observed rain is a floor for today's total (conservative: take the larger evidence)."""
+        r = self.base_rain
+        ov = self.overlay_status()
+        if not ((ov["nowcast"] or {}).get("used") or (ov["imerg"] or {}).get("used")):
+            return r
+        r = r.copy()
+        if ov["nowcast"] and ov["nowcast"]["used"]:
+            nc = self.nowcast
+            r[-1] = np.clip(self.base_rain[-1] + nc["today"] - self.base_rain[-1, nc["sample_idx"]], 0, None)
+        if ov["imerg"] and ov["imerg"]["used"]:
+            v = self.imerg["rain24"]; ok = np.isfinite(v)
+            r[-1, ok] = np.maximum(r[-1, ok], v[ok])
+        return r
 
     # ------------------------------------------------------------ risk
-    def cell_rain(self, g):
-        """[days, cells] daily rain for grid g = base (per pixel) + simulation (per cell) + gauges."""
+    def cell_rain(self, g, sensors=None):
+        """[days, cells] daily rain for grid g = effective base (per pixel) + simulation (per cell) + rain sensors."""
         df = self.grids[g]
-        rain = self.base_rain[:, df.pix.values] + self.sim_cells[g][-len(self.base_rain):]
-        for ga in self.gauges:
-            d = _hav_km(df.lon.values, df.lat.values, ga["lon"], ga["lat"])
-            w = np.clip((20 - d) / 10, 0, 1)
-            rain[-1] = np.maximum(rain[-1], ga["mm"] * w)
+        base = getattr(self, "eff_rain", self.base_rain)
+        rain = base[:, df.pix.values] + self.sim_cells[g][-len(base):]
+        for s in (sensors if sensors is not None else self.active_sensors()):
+            if s["kind"] != "rain24h_mm":
+                continue
+            w = _taper(_hav_km(df.lon.values, df.lat.values, s["lon"], s["lat"]), GAUGE_R_KM)
+            rain[-1] = np.where(w > 0, np.maximum(rain[-1], s["value"] * w), rain[-1])
         return rain
 
-    def _state_for(self, g, rain):
+    def _state_for(self, g, rain, sensors=()):
         df = self.grids[g]; pix = df.pix.values
+        base = getattr(self, "eff_rain", self.base_rain)
         win = antecedent_windows(rain)
         trig, dom = trigger_index(win, {w: self.tables[w][:, pix] for w in WINDOWS}, self.q)
         sat = saturation_from_sm(self.base_sm[pix]) if self.base_sm is not None else np.full(len(df), np.nan)
-        n = min(14, len(rain), len(self.base_rain))
-        extra = np.clip(rain[-n:] - self.base_rain[-n:, pix], 0, None).sum(axis=0) if len(rain) == len(self.base_rain) else 0 * trig
+        for s in sensors:                      # soil-moisture probes override the model value nearby
+            if s["kind"] != "soil_moisture":
+                continue
+            w = _taper(_hav_km(df.lon.values, df.lat.values, s["lon"], s["lat"]), SM_R_KM)
+            sat = np.where(w > 0, w * float(saturation_from_sm(s["value"])) + (1 - w) * np.nan_to_num(sat, nan=0.5), sat)
+        n = min(14, len(rain), len(base))
+        extra = np.clip(rain[-n:] - base[-n:, pix], 0, None).sum(axis=0) if len(rain) == len(base) else 0 * trig
         # heuristic: simulated/gauge extra rain wets the soil (documented in DECISIONS.md)
         bump = np.clip(extra / 300.0, 0, 0.6)
         sat = np.where(extra > 0, np.minimum(1, np.where(np.isnan(sat), 0.5, sat) + bump), sat)
@@ -283,18 +442,28 @@ class Engine:
 
     def compute(self):
         with self.lock:
-            out, states, proj = {}, {}, {}
+            self.eff_rain = self._effective_base()
+            live = self.scenario["mode"].startswith("live")
+            # real sensor readings describe *now*: never mix them into a historical replay (simulated ones are labelled)
+            sensors = [s for s in self.active_sensors() if live or s["simulated"]]
+            self.sensor_state = sensors
+            out, states, proj, proj_days = {}, {}, {}, {}
             for g, df in self.grids.items():
-                rain = self.cell_rain(g)
-                st = self._state_for(g, rain); states[g] = st
+                rain = self.cell_rain(g, sensors)
+                st = self._state_for(g, rain, sensors); states[g] = st
                 score = risk_score(df.sus_rank.values, st["trig"], st["sat"], self.params)
                 out[g] = {"score": score, "level": risk_level(score, self.params)}
                 if self.forecast is not None and self.scenario["mode"].startswith("live"):
                     fc = np.nan_to_num(self.forecast["rain"][-7:][:3])[:, df.pix.values]
-                    st2 = self._state_for(g, np.vstack([rain, fc]))
-                    proj[g] = risk_level(risk_score(df.sus_rank.values, st2["trig"], st["sat"], self.params), self.params)
+                    # one projection per forecast day: today's history plus the first k forecast days (k = 1..3)
+                    proj_days[g] = []
+                    for k in range(1, len(fc) + 1):
+                        st2 = self._state_for(g, np.vstack([rain, fc[:k]]), sensors)
+                        proj_days[g].append(risk_level(risk_score(df.sus_rank.values, st2["trig"], st["sat"], self.params), self.params))
+                    proj[g] = proj_days[g][-1]
             self.results, self.cell_state = out, states
-            self.projection = proj or None
+            self.projection = proj or None                 # the last forecast day (+3 d): districts and older clients
+            self.projection_days = proj_days or None       # [+1 d, +2 d, +3 d] for the map's time scrubber
             self.computed_at = datetime.now().isoformat(timespec="seconds")
             self.districts = self._district_rollup()
             return out
@@ -360,10 +529,20 @@ class Engine:
             "forecast": fc, "features": feats, "scenario": self.scenario, "simulation": self.sim,
         }
 
+    def is_simulated(self):
+        return self.sim is not None or any(s["simulated"] for s in getattr(self, "sensor_state", []))
+
     def summary(self):
         lv = {g: np.bincount(self.results[g]["level"], minlength=4).tolist() for g in self.results}
-        return {"computed_at": self.computed_at, "scenario": self.scenario, "simulation": self.sim,
-                "simulated": self.sim is not None or any(g["simulated"] for g in self.gauges),
+        ss = getattr(self, "sensor_state", [])
+        scen = dict(self.scenario)
+        if scen.get("fetched_at") and scen["mode"] == "live":       # age keeps ticking between refreshes
+            scen["age_hours"] = round(live_age_hours(scen["fetched_at"]), 2)
+            scen["stale"] = scen["age_hours"] > LIVE_STALE_H
+        return {"computed_at": self.computed_at, "scenario": scen, "simulation": self.sim,
+                "simulated": self.is_simulated(),
+                "realtime": {**self.overlay_status(), "sensors": {"active": len(ss), "simulated": sum(s["simulated"] for s in ss),
+                                                                  "last_ts": max((s["last_ts"] for s in ss), default=None)}},
                 "level_counts": lv, "levels": LEVELS, "susceptibility_source": self.sus_source,
                 "params": self.params.__dict__, "forecast_available": self.forecast is not None,
                 "sim_targets": {k: v["label"] for k, v in SIM_TARGETS.items()}}

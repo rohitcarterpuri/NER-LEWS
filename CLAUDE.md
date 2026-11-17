@@ -9,6 +9,7 @@ Native Windows (no WSL/Docker on this machine). Python 3.11 venv at `.venv` (man
 - `frontend/` React + Vite + TS + MapLibre + MUI, PWA
 - `data/raw` (downloads, gitignored), `data/cache` (API caches), `data/processed` (derived, committed if small)
 - `docs/` results, demo script, report material
+- `DESIGN.md` the UI design system (tokens, components, elevation, rules): read it before any UI change
 
 ## Commands (Windows: `.\make <target>`; Linux: `make <target>`)
 - `make seed` rebuild DB from processed data; `make demo` run everything offline on http://localhost:8000

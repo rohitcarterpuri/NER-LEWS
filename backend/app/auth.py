@@ -4,7 +4,27 @@ import jwt
 from fastapi import Depends, HTTPException, Header
 from . import db
 
-SECRET = os.getenv("LEWS_SECRET", "dev-only-secret-change-me")
+def _secret() -> str:
+    """LEWS_SECRET if set; else a random 48-byte key created once in data/.secret (gitignored) and reused,
+    so tokens survive restarts and no guessable default ever signs a token."""
+    env = os.getenv("LEWS_SECRET")
+    if env:
+        return env
+    import secrets
+    f = db.ROOT / "data" / ".secret"
+    try:
+        s = f.read_text().strip()
+        if len(s) >= 32:
+            return s
+    except FileNotFoundError:
+        pass
+    s = secrets.token_urlsafe(48)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(s)
+    return s
+
+
+SECRET = _secret()
 ROLES = {"citizen": 0, "officer": 1, "admin": 2}
 
 

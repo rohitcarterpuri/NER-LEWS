@@ -1,42 +1,71 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import {
-  AppBar, Toolbar, Typography, Box, Tabs, Tab, Chip, Select, MenuItem, Button, IconButton, Dialog, DialogTitle,
-  DialogContent, TextField, Stack, ToggleButtonGroup, ToggleButton, Drawer, Alert as MuiAlert, Snackbar, useMediaQuery, Tooltip,
-} from '@mui/material'
-import { createTheme, ThemeProvider, CssBaseline } from '@mui/material'
-import MenuBookIcon from '@mui/icons-material/MenuBook'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { ComponentType } from 'react'
+import { Box, Typography, IconButton, Drawer, Alert as MuiAlert, Snackbar, useMediaQuery, Button } from '@mui/material'
+import { ThemeProvider, CssBaseline } from '@mui/material'
+import MenuBookIcon from '@mui/icons-material/MenuBookOutlined'
 import CloseIcon from '@mui/icons-material/Close'
+import ChevronRightIcon from '@mui/icons-material/ChevronRight'
+import PlaceIcon from '@mui/icons-material/PlaceOutlined'
+import HomeWorkIcon from '@mui/icons-material/HomeWorkOutlined'
+import BoltIcon from '@mui/icons-material/BoltOutlined'
 import MapView from './MapView'
 import type { RiskArr, Hub } from './MapView'
 import { api, setToken, getToken, syncQueue } from './api'
-import { LANG_LABELS, t } from './i18n'
+import { t } from './i18n'
 import type { Lang } from './i18n'
-import { OverviewPanel, SimulatePanel, RoadsPanel, PriorityPanel, ReportPanel, SystemPanel } from './panels'
-import CellDetail from './CellDetail'
+import { freshness } from './LivePanel'
 import Guide from './Guide'
+import { makeTheme, TOKENS, TokensContext, ELEVATION } from './theme'
+import type { Mode, Tokens } from './theme'
+import { PanelSkeleton, Contours } from './ui'
+import Rail from './shell/Rail'
+import TopStrip from './shell/TopStrip'
+import Sheet from './shell/Sheet'
+import BottomSheet from './shell/BottomSheet'
+import type { Snap } from './shell/BottomSheet'
+import CommandPalette from './shell/CommandPalette'
+import type { PaletteItem } from './shell/CommandPalette'
+import TimeScrubber from './shell/TimeScrubber'
+import { SECTIONS, Legend, LoginDialog, FloatPaper, typing } from './shell/common'
 
-const theme = createTheme({
-  palette: { primary: { main: '#184f95' }, secondary: { main: '#eb6834' }, background: { default: '#f9f9f7', paper: '#fcfcfb' },
-    text: { primary: '#0b0b0b', secondary: '#52514e' } },
-  shape: { borderRadius: 8 },
-  typography: { fontFamily: 'system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Devanagari", "Noto Sans Bengali", sans-serif', fontSize: 13 },
-})
+// Section panels load after the map and the shell (recharts and the forms stay out of the first bundle).
+type PanelC = ComponentType<{ ctx: Ctx }>
+const P = (name: string) => lazy<PanelC>(() => import('./panels').then(m => ({ default: (m as any)[name] as PanelC })))
+const OverviewPanel = P('OverviewPanel'), SimulatePanel = P('SimulatePanel'), RoadsPanel = P('RoadsPanel'),
+  PriorityPanel = P('PriorityPanel'), ReportPanel = P('ReportPanel'), SystemPanel = P('SystemPanel')
+const LivePanel = lazy<PanelC>(() => import('./LivePanel').then(m => ({ default: m.LivePanel })))
+const CellDetail = lazy(() => import('./CellDetail'))
 
 export type User = { username: string; role: string; full_name: string; district: string; lang: string } | null
 export type Ctx = {
   lang: Lang; user: User; meta: any; districts: any[]; alerts: any[]; conn: any; priority: any; reports: any[]; health: any
   refresh: () => Promise<void>; notify: (m: string, sev?: 'success' | 'info' | 'warning' | 'error') => void
   fly: (center: [number, number], zoom: number) => void; selectCell: (id: string) => void
+  selectDistrict: (name: string | null) => void
   startPick: (cb: (lon: number, lat: number) => void) => void; forceOffline: boolean; setForceOffline: (b: boolean) => void
   queueVersion: number; bumpQueue: () => void; events: any[]
+  sensors: any[]; rt: any; lastPush: any
+  roads: any; replay: string | null
+  /** Replay a historical day (real IMD rain) and fly to the event; officer/admin only (the API enforces it). */
+  replayEvent: (day: string, lon?: number, lat?: number) => Promise<void>
 }
+
+const GAP = 12
+const store = { get: (k: string) => { try { return localStorage.getItem(k) } catch { return null } }, set: (k: string, v: string) => { try { localStorage.setItem(k, v) } catch { /* ignore */ } } }
+const can = (u: User, role: 'officer' | 'admin') => !!u && ({ citizen: 0, officer: 1, admin: 2 } as any)[u.role] >= ({ officer: 1, admin: 2 } as any)[role]
 
 export default function App() {
   const mobile = useMediaQuery('(max-width:900px)')
+  const narrow = useMediaQuery('(max-width:1280px)')
   const qs = useMemo(() => new URLSearchParams(window.location.search), [])
-  const [lang, setLang] = useState<Lang>(() => { const q = qs.get('lang') as Lang | null; if (q) return q; try { return (localStorage.getItem('lews_lang') as Lang) || 'en' } catch { return 'en' } })
+  const [lang, setLang] = useState<Lang>(() => (qs.get('lang') as Lang) || (store.get('lews_lang') as Lang) || 'en')
   const [user, setUser] = useState<User>(null)
-  const [tab, setTab] = useState(() => Number(qs.get('tab') || 0))
+  const [tab, setTab] = useState(() => Math.min(6, Math.max(0, Number(qs.get('tab') || 0))))
+  const [sheetOpen, setSheetOpen] = useState(true)
+  const [sheetW, setSheetW] = useState(() => Number(store.get('lews_sheet_w')) || 420)
+  const [snap, setSnap] = useState<Snap>(() => qs.get('tab') ? 'half' : 'peek')
+  const [sheetH, setSheetH] = useState(0)
+  const [paletteOpen, setPaletteOpen] = useState(false)
   const [meta, setMeta] = useState<any>(null)
   const [riskN, setRiskN] = useState<RiskArr>(null)
   const [riskS, setRiskS] = useState<RiskArr>(null)
@@ -50,9 +79,12 @@ export default function App() {
   const [events, setEvents] = useState<any[]>([])
   const [glc, setGlc] = useState<any[]>([])
   const [showGlc, setShowGlc] = useState(false)
-  const [mode, setMode] = useState<'risk' | 'susceptibility' | 'forecast'>((qs.get('mode') as any) || 'risk')
+  const qMode = qs.get('mode')
+  const [mode, setMode] = useState<'risk' | 'susceptibility'>(qMode === 'susceptibility' ? 'susceptibility' : 'risk')
+  const [day, setDay] = useState(qMode === 'forecast' ? 3 : 0)
   const [flyTo, setFlyTo] = useState<{ center: [number, number]; zoom: number; key: number } | null>(null)
   const [cell, setCell] = useState<string | null>(qs.get('cell'))
+  const [district, setDistrict] = useState<string | null>(null)
   const [loginOpen, setLoginOpen] = useState(false)
   const [guideOpen, setGuideOpen] = useState(false)
   const [snack, setSnack] = useState<{ m: string; sev: any } | null>(null)
@@ -62,6 +94,22 @@ export default function App() {
   const [forceOffline, setForceOffline] = useState(false)
   const [queueVersion, setQueueVersion] = useState(0)
   const [offlineData, setOfflineData] = useState(false)
+  const [sensors, setSensors] = useState<any[]>([])
+  const [rt, setRt] = useState<any>(null)
+  const [lastPush, setLastPush] = useState<any>(null)
+
+  // Theme: dark by default (Linear-style ops console, DESIGN.md); the header toggle switches to light, remembered per device.
+  const [themePref, setThemePref] = useState<Mode | null>(() => (store.get('lews_theme') as Mode) || null)
+  const cmode: Mode = themePref || 'dark'
+  const muiTheme = useMemo(() => makeTheme(cmode), [cmode])
+  const tok = useMemo(() => ({ mode: cmode, t: TOKENS[cmode] as Tokens }), [cmode])
+  useEffect(() => {
+    document.documentElement.dataset.theme = cmode
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', TOKENS[cmode].surface)
+  }, [cmode])
+  const toggleTheme = useCallback(() => { const m: Mode = cmode === 'dark' ? 'light' : 'dark'; setThemePref(m); store.set('lews_theme', m) }, [cmode])
+  useEffect(() => { store.set('lews_sheet_w', String(sheetW)) }, [sheetW])
+  useEffect(() => { store.set('lews_lang', lang) }, [lang])
 
   const notify = useCallback((m: string, sev: any = 'info') => setSnack({ m, sev }), [])
 
@@ -73,9 +121,18 @@ export default function App() {
       safe(api('/api/districts'), (d: any) => setDistricts(d.rows)), safe(api('/api/alerts?limit=40'), setAlerts),
       safe(api('/api/roads'), setRoads), safe(api('/api/connectivity'), setConn),
       safe(api('/api/villages/priority?limit=40'), setPriority), safe(api('/api/reports'), setReports),
-      safe(api('/api/health'), setHealth),
+      safe(api('/api/health'), setHealth), safe(api('/api/sensors'), (d: any) => setSensors(d.sensors)),
+      safe(api('/api/realtime'), setRt),
     ])
   }, [])
+
+  // Coalesce bursts of server pushes (a storm of sensor readings) into at most one refresh in flight + one queued.
+  const busy = useRef(false); const again = useRef(false)
+  const pushRefresh = useCallback(async () => {
+    if (busy.current) { again.current = true; return }
+    busy.current = true
+    try { do { again.current = false; await refresh() } while (again.current) } finally { busy.current = false }
+  }, [refresh])
 
   useEffect(() => {
     if (getToken()) api('/api/auth/me').then(u => u.username ? setUser(u) : setToken(null)).catch(() => { })
@@ -88,13 +145,15 @@ export default function App() {
     return () => { clearInterval(iv); window.removeEventListener('online', on); window.removeEventListener('offline', on) }
   }, [refresh, notify])
 
-  useEffect(() => { try { localStorage.setItem('lews_lang', lang) } catch { /* ignore */ } }, [lang])
-
-  // Instant alert push (Server-Sent Events). EventSource reconnects by itself; 20 s polling stays as fallback.
+  // Instant push (Server-Sent Events): `risk` on every recompute and `alert` for each new alert; 20 s polling stays as fallback.
   const langRef = useRef(lang); langRef.current = lang
   useEffect(() => {
     if (typeof EventSource === 'undefined') return
     const es = new EventSource('/api/alerts/stream')
+    es.addEventListener('risk', (ev: MessageEvent) => {
+      try { setLastPush({ ...JSON.parse(ev.data), received: Date.now() }) } catch { /* malformed */ }
+      pushRefresh()
+    })
     es.addEventListener('alert', (ev: MessageEvent) => {
       try {
         const a = JSON.parse(ev.data)
@@ -103,147 +162,160 @@ export default function App() {
         setSnack({ m: (a.simulated ? '[SIMULATED] ' : '') + msg, sev: a.kind === 'clear' ? 'success' : a.level >= 3 ? 'error' : 'warning' })
         if ('Notification' in window && Notification.permission === 'granted' && a.kind !== 'clear')
           new Notification(`Landslide ${a.level_name} - ${a.district}`, { body: msg, tag: `lews-${a.id}` })
-        refresh()
+        pushRefresh()
       } catch { /* malformed event */ }
     })
     return () => es.close()
-  }, [refresh])
+  }, [pushRefresh])
 
-  const ctx: Ctx = {
-    lang, user, meta, districts, alerts, conn, priority, reports, health, refresh, notify, events,
-    fly: (center, zoom) => setFlyTo({ center, zoom, key: Date.now() }),
-    selectCell: (id) => setCell(id),
-    startPick: (cb) => { setPick(() => cb); notify('Click on the map to choose a location', 'info') },
-    forceOffline, setForceOffline, queueVersion, bumpQueue: () => setQueueVersion(v => v + 1),
-  }
+  const openSection = useCallback((i: number) => {
+    setCell(null)
+    if (mobile) { setTab(i); if (snap === 'peek') setSnap('half'); return }
+    if (sheetOpen && tab === i) setSheetOpen(false)              // a second click on the open section hides the sheet
+    else { setTab(i); setSheetOpen(true) }
+  }, [mobile, snap, sheetOpen, tab])
+  const fly = useCallback((center: [number, number], zoom: number) => setFlyTo({ center, zoom, key: Date.now() }), [])
+  const selectCell = useCallback((id: string) => { setCell(id); if (mobile) setSnap(s => s === 'peek' ? 'half' : s); else setSheetOpen(true) }, [mobile])
+  const signOut = useCallback(() => { setToken(null); setUser(null); notify('Signed out', 'info') }, [notify])
+
+  // keyboard: 1-7 sections, Ctrl/Cmd+K or / search, [ panel, T theme, Esc closes a detail
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setPaletteOpen(o => !o); return }
+      if (typing(e) || e.ctrlKey || e.metaKey || e.altKey || paletteOpen || loginOpen || guideOpen) return
+      if (e.key === '/') { e.preventDefault(); setPaletteOpen(true) }
+      else if (/^[1-7]$/.test(e.key)) openSection(Number(e.key) - 1)
+      else if (e.key === '[') setSheetOpen(o => !o)
+      else if (e.key.toLowerCase() === 't') toggleTheme()
+      else if (e.key === 'Escape' && cell) setCell(null)
+    }
+    window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey)
+  }, [openSection, toggleTheme, paletteOpen, loginOpen, guideOpen, cell])
 
   const scen = meta?.summary?.scenario
-  const simulated = meta?.summary?.simulated
-  const hubs: Hub[] = conn?.hubs || []
+  const simulated = !!meta?.summary?.simulated
+  const hubs: Hub[] = useMemo(() => conn?.hubs || [], [conn])
   const approved = useMemo(() => reports.filter(r => r.status === 'approved' || r.username === user?.username), [reports, user])
+  const fr = scen ? freshness(meta?.summary, scen) : null
+  const isOffline = !online || forceOffline || offlineData
+  const replay = scen?.mode === 'replay' ? scen.as_of : null
+  const fdays: string[] = useMemo(() => riskN?.forecast_days || [], [riskN])
+  const hasDays = !!riskN?.projected_levels?.length
+  const shownDay = hasDays && mode === 'risk' ? day : 0          // no forecast (offline, replay): the map shows today
 
-  const panels = [
-    <OverviewPanel key="o" ctx={ctx} />, <SimulatePanel key="s" ctx={ctx} />, <RoadsPanel key="r" ctx={ctx} />,
-    <PriorityPanel key="p" ctx={ctx} />, <ReportPanel key="f" ctx={ctx} />, <SystemPanel key="y" ctx={ctx} />,
-  ]
+  const run = useCallback(async (fn: () => Promise<any>, ok: string) => {
+    try { const r = await fn(); await refresh(); const n = r?.new_alerts?.length || 0; notify(`${ok}${n ? ` · ${n} new alert(s)` : ''}`, n ? 'warning' : 'success') }
+    catch (e: any) { notify(e.message, 'error') }
+  }, [refresh, notify])
+  const officer = can(user, 'officer')
+  const replayEvent = useCallback(async (d: string, lon?: number, lat?: number) => {
+    if (lon != null && lat != null) fly([lon, lat], 9.5)
+    await run(() => api('/api/replay', { method: 'POST', json: { day: d } }), `Replaying ${d}`)
+  }, [run, fly])
+
+  const ctx: Ctx = {
+    lang, user, meta, districts, alerts, conn, priority, reports, health, refresh, notify, events, sensors, rt, lastPush,
+    fly, selectCell, selectDistrict: setDistrict,
+    startPick: (cb) => { setPick(() => cb); if (mobile) setSnap('peek') },
+    forceOffline, setForceOffline, queueVersion, bumpQueue: () => setQueueVersion(v => v + 1),
+    roads, replay, replayEvent,
+  }
+
+  const paletteItems: PaletteItem[] = useMemo(() => {
+    const items: PaletteItem[] = SECTIONS.map((s, i) => ({ id: `sec-${s.key}`, group: 'Sections', label: t(s.key, lang), sub: s.hint, icon: <s.Icon fontSize="small" />, keys: String(i + 1), run: () => { if (mobile) { setTab(i); setSnap('half') } else { setTab(i); setSheetOpen(true) } } }))
+    for (const d of districts) items.push({ id: `d-${d.district}`, group: 'Districts', label: d.district, sub: `${d.state} · ${d.n_high} of ${d.n_cells} cells High or above`, level: d.level,
+      icon: <PlaceIcon fontSize="small" />, run: () => { setDistrict(d.district); fly([d.lon, d.lat], d.grid === 'S' ? 9.5 : 8) } })
+    for (const r of priority?.rows || []) items.push({ id: `v-${r.name}-${r.lon}`, group: 'Settlements', label: r.name, sub: `${r.place} · ${r.district} · pop ${Number(r.pop).toLocaleString()}`, level: r.risk_level,
+      icon: <HomeWorkIcon fontSize="small" />, run: () => fly([r.lon, r.lat], 11) })
+    for (const h of hubs) items.push({ id: `h-${h.hub}`, group: 'District HQs', label: h.hub, sub: `Road access: ${h.status.toLowerCase()}`, icon: <HomeWorkIcon fontSize="small" />, run: () => fly([h.lon, h.lat], 10) })
+    for (const e of events) items.push({ id: `ev-${e.event_id}`, group: 'Past landslides (Sikkim backtest)', label: `${e.date} · ${e.title}`,
+      sub: `${e.district} · backtest ${e.hit ? 'HIT' : 'miss'}${officer ? ' · Enter replays the day' : ''}`, icon: <PlaceIcon fontSize="small" />,
+      run: () => officer ? replayEvent(e.date, e.lon, e.lat) : fly([e.lon, e.lat], 9.5) })
+    const A = (id: string, label: string, sub: string, fn: () => void, keys?: string) => items.push({ id: `a-${id}`, group: 'Actions', label, sub, icon: <BoltIcon fontSize="small" />, keys, run: fn })
+    A('theme', cmode === 'dark' ? 'Switch to light theme' : 'Switch to dark theme', 'Remembered on this device', toggleTheme, 'T')
+    A('layer', mode === 'risk' ? 'Show susceptibility' : 'Show risk', 'Map layer', () => setMode(m => m === 'risk' ? 'susceptibility' : 'risk'))
+    if (hasDays) [1, 2, 3].forEach(k => A(`day${k}`, `Show projected risk, +${k} day${k > 1 ? 's' : ''}`, fdays[k - 1] || 'Open-Meteo forecast', () => { setMode('risk'); setDay(k) }))
+    A('ner', 'Zoom to all of North-East India', 'Map', () => fly([92.9, 26.2], 5.4)); A('sk', 'Zoom to the Sikkim pilot', 'Map', () => fly([88.5, 27.4], 8.6))
+    if (officer) {
+      if (replay) A('today', 'Back to today', `Leave the replay of ${replay}`, () => run(() => api('/api/live', { method: 'POST' }), 'Back to current conditions'))
+      A('replay', 'Replay 19 Aug 2010', 'Real IMD rain on a documented landslide day', () => replayEvent('2010-08-19'))
+      A('storm', rt?.sim_feed ? 'Stop the simulated storm' : 'Start a simulated storm', 'Three simulated gauges, labelled SIMULATED', () => run(() => api('/api/sim-feed', { method: 'POST', json: { enabled: !rt?.sim_feed, mm: 180 } }), rt?.sim_feed ? 'Simulated sensors removed' : 'Simulated storm started'))
+      if (simulated) A('clear', 'Clear the simulation', 'Back to observed data', () => run(() => api('/api/simulate/reset', { method: 'POST' }), 'Simulation cleared'))
+    }
+    A('guide', 'Open the demo guide', 'Step-by-step walkthrough', () => setGuideOpen(true))
+    A('project', 'Open the project page', 'What NER LEWS is and how it was tested', () => window.location.assign('/'))
+    A('sign', user ? 'Sign out' : 'Sign in', user ? `${user.username} · ${user.role}` : 'Officer and admin accounts unlock scenarios', () => user ? signOut() : setLoginOpen(true))
+    return items
+  }, [districts, priority, hubs, events, lang, cmode, mode, hasDays, fdays, officer, replay, rt?.sim_feed, simulated, user, mobile, fly, toggleTheme, run, signOut, replayEvent])
+
+  const panels = [OverviewPanel, LivePanel, SimulatePanel, RoadsPanel, PriorityPanel, ReportPanel, SystemPanel]
+  const Panel = panels[tab]
+  const body = <Box key={tab} className="panel-enter"><Suspense fallback={<PanelSkeleton />}><Panel ctx={ctx} /></Suspense></Box>
+  const detail = cell ? { title: `Grid cell ${cell}`, onBack: () => setCell(null),
+    body: <Box key={cell} className="panel-enter"><Suspense fallback={<PanelSkeleton cards={2} />}><CellDetail cellId={cell} lang={lang} onClose={() => setCell(null)} embedded /></Suspense></Box> } : null
+  const sheetRight = !mobile && sheetOpen ? GAP + sheetW : 0
+  const pad = mobile ? { left: 0, bottom: sheetH, top: 64 } : { left: sheetRight + GAP, bottom: 64, top: 64 }
+
+  const strip = (
+    <TopStrip lang={lang} setLang={setLang} districts={districts} alerts={alerts} conn={conn} fr={fr} simulated={simulated} offline={isOffline}
+      onSearch={() => setPaletteOpen(true)} onSection={openSection} canAck={officer} compact={narrow}
+      onAck={id => run(() => api(`/api/alerts/${id}/ack`, { method: 'POST' }), 'Alert acknowledged')} mobile={mobile}
+      mobileMenu={{ dark: cmode === 'dark', onTheme: toggleTheme, onGuide: () => setGuideOpen(true), signedIn: !!user, onSign: () => user ? signOut() : setLoginOpen(true) }} />)
+  const scrubber = (
+    <TimeScrubber mode={mode} setMode={setMode} day={shownDay} setDay={setDay} days={fdays} hasDays={hasDays} replay={replay} canLeaveReplay={officer}
+      onLeaveReplay={() => run(() => api('/api/live', { method: 'POST' }), 'Back to current conditions')} compact={mobile}
+      onRegion={r => r === 'ner' ? fly([92.9, 26.2], 5.4) : fly([88.5, 27.4], 8.6)} nerLabel={t('ner', lang)} sikkimLabel={t('sikkim', lang)} />)
 
   return (
-    <ThemeProvider theme={theme}>
+    <ThemeProvider theme={muiTheme}>
+      <TokensContext.Provider value={tok}>
       <CssBaseline />
-      <Box sx={{ height: '100dvh', display: 'flex', flexDirection: 'column' }}>
-        <AppBar position="static" elevation={0} sx={{ bgcolor: '#184f95' }}>
-          <Toolbar variant="dense" sx={{ gap: 1, flexWrap: 'wrap', py: 0.5 }}>
-            <Typography variant="subtitle1" sx={{ fontWeight: 700, flexGrow: 1, minWidth: 160 }}>{t('title', lang)}</Typography>
-            {simulated && <Chip size="small" label={t('simulated', lang) + ' DATA'} sx={{ bgcolor: '#d03b3b', color: '#fff', fontWeight: 700 }} />}
-            {scen && <Tooltip title={`${scen.rain_source}${scen.as_of ? ' · data up to ' + scen.as_of : ''}`}><Chip size="small" label={dataChip(scen)}
-              sx={{ bgcolor: scen.stale && scen.mode !== 'replay' ? '#fab219' : '#fcfcfb', color: scen.stale && scen.mode !== 'replay' ? '#0b0b0b' : '#184f95', fontWeight: 600 }} /></Tooltip>}
-            {(!online || forceOffline || offlineData) && <Chip size="small" label="OFFLINE" sx={{ bgcolor: '#fab219', color: '#0b0b0b', fontWeight: 700 }} />}
-            <Select size="small" value={lang} onChange={e => setLang(e.target.value as Lang)} sx={{ bgcolor: '#fcfcfb', height: 30, minWidth: 100 }}>
-              {(Object.keys(LANG_LABELS) as Lang[]).map(l => <MenuItem key={l} value={l}>{LANG_LABELS[l]}</MenuItem>)}
-            </Select>
-            <IconButton size="small" color="inherit" onClick={() => setGuideOpen(true)} aria-label={t('guide', lang)}><MenuBookIcon fontSize="small" /></IconButton>
-            {user ? <Button size="small" color="inherit" onClick={() => { setToken(null); setUser(null) }}>{user.username} ({user.role}) · {t('logout', lang)}</Button>
-              : <Button size="small" variant="outlined" color="inherit" onClick={() => setLoginOpen(true)}>{t('login', lang)}</Button>}
-          </Toolbar>
-        </AppBar>
+      <Box sx={{ height: '100dvh', display: 'flex', overflow: 'hidden' }}>
+        {!mobile && <Rail lang={lang} section={tab} sheetOpen={sheetOpen} onSection={openSection} dark={cmode === 'dark'} onTheme={toggleTheme}
+          onGuide={() => setGuideOpen(true)} user={user} onSignIn={() => setLoginOpen(true)} onSignOut={signOut} />}
+        <Box component="main" aria-label="Risk map" sx={{ position: 'relative', flex: 1, minWidth: 0 }}>
+          <MapView riskN={riskN} riskS={riskS} mode={mode} day={shownDay} roads={roads} hubs={hubs} reports={approved} events={events}
+            villages={priority?.rows || []} glc={showGlc ? glc : []} sensors={sensors} onCellClick={selectCell} flyTo={flyTo} onlineBasemap={onlineBasemap}
+            selectedCell={cell} selectedDistrict={district} dark={cmode === 'dark'} pad={pad}
+            roadReports={roads?.overrides || []} replayDay={replay} onReplay={officer ? replayEvent : undefined}
+            pickMode={!!pick} onPick={(lo, la) => { pick?.(lo, la); setPick(null) }} />
 
-        <Box sx={{ flex: 1, display: 'flex', flexDirection: mobile ? 'column' : 'row', minHeight: 0 }}>
-          <Box sx={{ position: 'relative', flex: mobile ? '0 0 48vh' : 1, minHeight: 0 }}>
-            <MapView riskN={riskN} riskS={riskS} mode={mode} roads={roads} hubs={hubs} reports={approved} events={events} villages={priority?.rows || []} glc={showGlc ? glc : []}
-              onCellClick={(id) => setCell(id)} flyTo={flyTo} onlineBasemap={onlineBasemap} selectedCell={cell}
-              pickMode={!!pick} onPick={(lo, la) => { pick?.(lo, la); setPick(null) }} />
-            <Box sx={{ position: 'absolute', top: 8, left: 8, display: 'flex', gap: 1, flexWrap: 'wrap', maxWidth: 'calc(100% - 60px)' }}>
-              <ToggleButtonGroup size="small" exclusive value={mode} onChange={(_, v) => v && setMode(v)} sx={{ bgcolor: '#fcfcfb' }}>
-                <ToggleButton value="risk">Risk now</ToggleButton>
-                <ToggleButton value="forecast" disabled={!meta?.summary?.forecast_available}>+3 day forecast</ToggleButton>
-                <ToggleButton value="susceptibility">Susceptibility</ToggleButton>
-              </ToggleButtonGroup>
-              <Button size="small" variant="contained" onClick={() => ctx.fly([92.9, 26.2], 5.4)}>{t('ner', lang)}</Button>
-              <Button size="small" variant="contained" onClick={() => ctx.fly([88.5, 27.4], 8.6)}>{t('sikkim', lang)}</Button>
-            </Box>
-            <Legend mode={mode} onlineBasemap={onlineBasemap} setOnlineBasemap={setOnlineBasemap} mobile={mobile} showGlc={showGlc} setShowGlc={setShowGlc} nGlc={glc.length} />
+          {/* floating chrome: the strip across the top, the sheet on the left, the scrubber and the legend at the foot */}
+          <Box sx={{ position: 'absolute', top: GAP, left: mobile ? 8 : sheetRight + GAP, right: mobile ? 8 : GAP, zIndex: 3, transition: 'left 220ms cubic-bezier(.2,.8,.2,1)' }}>{strip}</Box>
+          {!mobile && <>
+            <Sheet open={sheetOpen} title={t(SECTIONS[tab].key, lang)} hint={SECTIONS[tab].hint} width={sheetW} setWidth={setSheetW}
+              onCollapse={() => setSheetOpen(false)} detail={detail} focusKey={SECTIONS[tab].key}>{body}</Sheet>
+            {!sheetOpen && <FloatPaper sx={{ position: 'absolute', left: GAP, top: 72, zIndex: 3, p: 0 }}>
+              <Button size="small" endIcon={<ChevronRightIcon />} onClick={() => setSheetOpen(true)} sx={{ color: 'text.primary', px: 1.5, minHeight: 36 }}>{t(SECTIONS[tab].key, lang)}</Button></FloatPaper>}
+          </>}
+          <Box sx={{ position: 'absolute', zIndex: 3, display: 'flex', justifyContent: 'center', pointerEvents: 'none', '& > *': { pointerEvents: 'auto' },
+            ...(mobile ? { left: 8, right: 8, top: 66 } : { left: sheetRight + GAP, right: 264, bottom: GAP }), transition: 'left 220ms cubic-bezier(.2,.8,.2,1)' }}>{scrubber}</Box>
+          <Box sx={{ position: 'absolute', zIndex: 3, ...(mobile ? { left: 8, top: 158 } : { right: GAP, bottom: GAP }) }}>
+            <Legend mode={mode} day={shownDay} onlineBasemap={onlineBasemap} setOnlineBasemap={setOnlineBasemap} startOpen={!mobile}
+              showGlc={showGlc} setShowGlc={setShowGlc} nGlc={glc.length} roadReports={(roads?.overrides || []).length > 0} replay={!!replay} />
           </Box>
-
-          <Box sx={{ width: mobile ? '100%' : 440, flex: mobile ? 1 : 'none', display: 'flex', flexDirection: 'column', minHeight: 0, borderLeft: mobile ? 0 : '1px solid #e1e0d9', bgcolor: 'background.paper' }}>
-            <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="scrollable" scrollButtons="auto" sx={{ borderBottom: '1px solid #e1e0d9', minHeight: 40 }}>
-              {['overview', 'simulate', 'roads', 'priority', 'report', 'system'].map(k => <Tab key={k} label={t(k, lang)} sx={{ minHeight: 40, textTransform: 'none' }} />)}
-            </Tabs>
-            <Box sx={{ flex: 1, overflow: 'auto', p: 1.5 }}>
-              {cell && <CellDetail cellId={cell} lang={lang} onClose={() => setCell(null)} />}
-              {panels[tab]}
-            </Box>
-          </Box>
+          {pick && <FloatPaper sx={{ position: 'absolute', zIndex: 4, left: '50%', transform: 'translateX(-50%)', ...(mobile ? { top: 120 } : { bottom: 72 }), px: 1.5, py: 0.75, display: 'flex', alignItems: 'center', gap: 1 }} role="status">
+            <Typography variant="body2" sx={{ fontWeight: 500 }}>Click on the map to choose a location</Typography>
+            <Button size="small" onClick={() => setPick(null)}>Cancel</Button></FloatPaper>}
         </Box>
+        {mobile && <BottomSheet lang={lang} section={tab} onSection={openSection} snap={snap} setSnap={setSnap} detail={detail} onHeight={setSheetH}>{body}</BottomSheet>}
       </Box>
 
-      <LoginDialog open={loginOpen} onClose={() => setLoginOpen(false)} onLogin={(u) => { setUser(u); setLoginOpen(false); notify(`Logged in as ${u!.username}`, 'success'); refresh() }} />
-      <Drawer anchor="right" open={guideOpen} onClose={() => setGuideOpen(false)} slotProps={{ paper: { sx: { width: mobile ? '100%' : 400 } } }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', p: 1 }}><Typography variant="h6" sx={{ flex: 1 }}>{t('guide', lang)}</Typography><IconButton onClick={() => setGuideOpen(false)}><CloseIcon /></IconButton></Box>
-        <Guide ctx={ctx} setTab={setTab} setMode={setMode} close={() => setGuideOpen(false)} />
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} items={paletteItems} />
+      <LoginDialog open={loginOpen} onClose={() => setLoginOpen(false)} onLogin={(u) => { setUser(u); setLoginOpen(false); notify(`Signed in as ${u!.username}`, 'success'); refresh() }} />
+      <Drawer anchor="right" open={guideOpen} onClose={() => setGuideOpen(false)} slotProps={{ paper: { sx: { width: mobile ? '100%' : 420, bgcolor: 'background.default' } } }}>
+        <Box sx={{ position: 'relative', overflow: 'hidden', flex: 'none', display: 'flex', alignItems: 'center', px: 2, py: 2, borderBottom: '1px solid', borderColor: 'divider', bgcolor: 'background.paper' }}>
+          <Contours sx={{ opacity: 0.8 }} />
+          <MenuBookIcon sx={{ position: 'relative', mr: 1, color: 'primary.main' }} aria-hidden="true" />
+          <Typography variant="h6" sx={{ position: 'relative', flex: 1, fontSize: 17 }}>{t('guide', lang)}</Typography>
+          <IconButton onClick={() => setGuideOpen(false)} aria-label="Close guide"><CloseIcon /></IconButton></Box>
+        <Guide ctx={ctx} setTab={(i: number) => { setTab(i); setSheetOpen(true); if (mobile) setSnap('half') }}
+          setMode={(m: any) => { if (m === 'forecast') { setMode('risk'); setDay(3) } else setMode(m) }} close={() => setGuideOpen(false)} />
       </Drawer>
-      <Snackbar open={!!snack} autoHideDuration={4000} onClose={() => setSnack(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}>
-        {snack ? <MuiAlert severity={snack.sev} variant="filled" onClose={() => setSnack(null)}>{snack.m}</MuiAlert> : undefined}
+      <Snackbar open={!!snack} autoHideDuration={4500} onClose={() => setSnack(null)} anchorOrigin={{ vertical: 'top', horizontal: 'center' }} sx={{ top: { xs: 120, md: 72 } }}>
+        {snack ? <MuiAlert severity={snack.sev} variant="filled" onClose={() => setSnack(null)} sx={{ boxShadow: ELEVATION[cmode][3], maxWidth: 640 }}>{snack.m}</MuiAlert> : undefined}
       </Snackbar>
+      </TokensContext.Provider>
     </ThemeProvider>
-  )
-}
-
-function ago(h: number) {
-  if (h < 1) return `${Math.max(1, Math.round(h * 60))} min ago`
-  if (h < 48) return `${Math.round(h)} h ago`
-  return `${Math.round(h / 24)} d ago`
-}
-
-function dataChip(s: any) {
-  if (s.mode === 'replay') return `REPLAY ${s.as_of}`
-  if (s.mode === 'live') return s.stale ? `STALE · ${ago(s.age_hours)}` : `LIVE · updated ${ago(s.age_hours)}`
-  if (s.mode === 'live-era5') return `ERA5 · data to ${s.as_of}`
-  return 'OFFLINE PROXY'
-}
-
-function Legend({ mode, onlineBasemap, setOnlineBasemap, mobile, showGlc, setShowGlc, nGlc }: { mode: string; onlineBasemap: boolean; setOnlineBasemap: (b: boolean) => void; mobile: boolean; showGlc: boolean; setShowGlc: (b: boolean) => void; nGlc: number }) {
-  const [open, setOpen] = useState(!mobile)
-  if (!open) return <Button size="small" variant="contained" onClick={() => setOpen(true)} sx={{ position: 'absolute', bottom: 28, right: 8, bgcolor: '#fcfcfb', color: '#0b0b0b', '&:hover': { bgcolor: '#f0efec' } }}>Legend</Button>
-  const items = mode === 'susceptibility'
-    ? [['#f0f5fc', 'low'], ['#9ec5f4', ''], ['#3987e5', ''], ['#184f95', ''], ['#0d366b', 'very high']]
-    : [['#0ca30c', 'Low'], ['#fab219', 'Moderate'], ['#ec835a', 'High'], ['#d03b3b', 'Severe']]
-  return (
-    <Box sx={{ position: 'absolute', bottom: 28, right: 8, bgcolor: 'rgba(252,252,251,.94)', p: 1, borderRadius: 1, fontSize: 12, boxShadow: 1 }}>
-      <Box sx={{ display: 'flex', alignItems: 'center' }}><Typography variant="caption" sx={{ fontWeight: 700, flex: 1 }}>{mode === 'susceptibility' ? 'Susceptibility rank' : mode === 'forecast' ? 'Projected risk (+3 d)' : 'Landslide risk now'}</Typography>
-        <IconButton size="small" onClick={() => setOpen(false)} aria-label="hide legend" sx={{ p: 0.25, ml: 1 }}><CloseIcon sx={{ fontSize: 14 }} /></IconButton></Box>
-      {items.map(([c, l]) => <Box key={c} sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}><Box sx={{ width: 14, height: 10, bgcolor: c, borderRadius: '2px' }} />{l}</Box>)}
-      <Box sx={{ mt: 0.5, display: 'flex', alignItems: 'center', gap: 0.75 }}><Box sx={{ width: 14, borderTop: '3px dashed #d03b3b' }} />blocked road</Box>
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}><Box sx={{ width: 14, borderTop: '3px solid #2a78d6' }} />alternate route</Box>
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}><Box sx={{ width: 9, height: 9, border: '2px solid #6250d6', borderRadius: '50%' }} />NASA GLC event (Sikkim)</Box>
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}><Box sx={{ width: 9, height: 9, border: '2.5px solid #d03b3b', borderRadius: '50%' }} />priority settlement</Box>
-      <label style={{ display: 'block', marginTop: 4, cursor: 'pointer' }}><input type="checkbox" checked={showGlc} onChange={e => setShowGlc(e.target.checked)} /> past landslides (NASA GLC 2007-16, {nGlc})</label>
-      <label style={{ display: 'block', cursor: 'pointer' }}><input type="checkbox" checked={onlineBasemap} onChange={e => setOnlineBasemap(e.target.checked)} /> online OSM basemap</label>
-    </Box>
-  )
-}
-
-function LoginDialog({ open, onClose, onLogin }: { open: boolean; onClose: () => void; onLogin: (u: User) => void }) {
-  const [u, setU] = useState(''); const [p, setP] = useState(''); const [err, setErr] = useState('')
-  const go = async (username = u, password = p) => {
-    try { const r = await api('/api/auth/login', { method: 'POST', json: { username, password } }); setToken(r.token); onLogin(r.user); setErr('') }
-    catch (e: any) { setErr(e.message) }
-  }
-  return (
-    <Dialog open={open} onClose={onClose}>
-      <DialogTitle>Log in</DialogTitle>
-      <DialogContent>
-        <Stack spacing={1.5} sx={{ mt: 1, minWidth: 280 }}>
-          <TextField size="small" label="Username" value={u} onChange={e => setU(e.target.value)} />
-          <TextField size="small" label="Password" type="password" value={p} onChange={e => setP(e.target.value)} onKeyDown={e => e.key === 'Enter' && go()} />
-          {err && <MuiAlert severity="error">{err}</MuiAlert>}
-          <Button variant="contained" onClick={() => go()}>Log in</Button>
-          <Typography variant="caption" color="text.secondary">Demo accounts (seeded):</Typography>
-          <Stack direction="row" spacing={1}>
-            {[['admin', 'admin123'], ['officer', 'officer123'], ['citizen', 'citizen123']].map(([a, b]) =>
-              <Button key={a} size="small" variant="outlined" onClick={() => go(a, b)}>{a}</Button>)}
-          </Stack>
-        </Stack>
-      </DialogContent>
-    </Dialog>
   )
 }

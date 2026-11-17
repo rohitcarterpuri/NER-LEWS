@@ -14,7 +14,7 @@ HALF = {"N": 0.025, "S": 0.01}
 
 def _meta():
     eng = STATE["engine"]
-    simulated = eng.sim is not None or any(g["simulated"] for g in eng.gauges)
+    simulated = eng.is_simulated()
     return {"generated_at": datetime.now().isoformat(timespec="seconds"), "computed_at": eng.computed_at,
             "scenario_mode": eng.scenario["mode"], "as_of": eng.scenario.get("as_of"),
             "rain_source": eng.scenario.get("rain_source"), "simulated": simulated,

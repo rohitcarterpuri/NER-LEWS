@@ -59,7 +59,7 @@ goto :eof
 if not exist frontend\dist\index.html call :build
 set LEWS_TICK_S=60
 echo.
-echo   NER Landslide EWS  ->  open http://localhost:8000   (Ctrl+C to stop)
+echo   NER LEWS  -^>  project page http://localhost:8000  ·  live map http://localhost:8000/app/   (Ctrl+C to stop)
 echo.
 %PY% -X utf8 -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
 goto :eof

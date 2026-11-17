@@ -6,6 +6,7 @@ export const LANG_LABELS: Record<Lang, string> = { en: 'English', hi: 'हिन
 const T: Record<string, Partial<Record<Lang, string>>> = {
   title: { en: 'NER Landslide Early Warning', hi: 'पूर्वोत्तर भूस्खलन पूर्व चेतावनी' },
   overview: { en: 'Overview', hi: 'सारांश' },
+  live: { en: 'Live', hi: 'लाइव' },
   simulate: { en: 'Simulate', hi: 'सिमुलेशन' },
   roads: { en: 'Roads', hi: 'सड़कें' },
   priority: { en: 'Priority', hi: 'प्राथमिकता' },

@@ -1,0 +1,79 @@
+/* Page CSS: only inside visuals (the app frame, its cell view) and the comparison rows, as the recipes allow. */
+#inputs .panel { --p-h: 300px; }
+@media (max-width: 639px) { #inputs .panel { --p-h: 160px; } }
+
+/* app-frame (sections-library.md, app-frame): the recipe's CSS */
+.app.ui { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); margin-top: var(--s-7); background: var(--u-bg); border: 1px solid var(--u-border); border-radius: var(--u-r); box-shadow: var(--u-shadow); }
+.app > .app__pane { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+.app > .app__pane + .app__pane { border-left: 1px solid var(--u-line); }
+.app > .app__pane > .ui-panel { width: 100%; border: 0; border-radius: 0; box-shadow: none; }
+.app > .app__pane::after { content: ""; position: absolute; inset: auto 0 0 0; height: 64px; background: linear-gradient(transparent, var(--u-bg)); pointer-events: none; }
+@media (min-width: 1024px) and (max-width: 1279px) { .app.ui { grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); } }
+@media (max-width: 1023px) {
+  .app.ui { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .app > .app__pane--list { max-height: 252px; }
+  .app > .app__pane--list::after { display: none; }
+  .app .ui-win__side { display: none; }
+  .app .ui-win__body { grid-template-columns: minmax(0, 1fr); }
+  .app > .app__pane + .app__pane { border-left: 0; border-top: 1px solid var(--u-line); }
+}
+@media (max-width: 639px) {
+  .app.ui { grid-template-rows: minmax(0, 1fr); }
+  .app > .app__pane--list { display: none; }
+  .app > .app__pane + .app__pane { border-top: 0; }
+}
+
+/* the open pane: one cell of the live map (the product's own view, live HTML around its map) */
+.cellview { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); font-family: var(--font-text); color: var(--u-ink, var(--ink)); }
+.cellview__head { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-3) var(--s-5); border-bottom: 1px solid var(--u-line); font-size: 14px; }
+.cellview__id { font-family: var(--font-mono); font-size: 13px; color: var(--muted); }
+.cellview__chip { margin-left: auto; font-size: 13px; font-weight: 500; color: #fff; background: #B91C1C; border-radius: 999px; padding: 2px 10px; }
+.cellview__body { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); min-height: 0; }
+.cellview__map { width: 100%; height: 100%; object-fit: cover; object-position: 30% 70%; border-right: 1px solid var(--u-line); max-width: none; }
+.cellview__rain { margin: 0; padding: var(--s-4) var(--s-5); display: grid; align-content: start; gap: 0; }
+.cellview__rain > div { display: grid; grid-template-columns: 1fr auto; padding: var(--s-3) 0; border-bottom: 1px solid var(--u-line); }
+.cellview__rain dt { font-size: 14px; color: var(--muted); }
+.cellview__rain dd { margin: 0; font-family: var(--font-mono); font-size: 15px; text-align: right; }
+.cellview__rain dd.cellview__p { grid-column: 1 / -1; text-align: left; font-size: 13px; color: var(--muted); }
+.cellview__rain .is-over dd:not(.cellview__p) { color: #B91C1C; font-weight: 500; }
+@media (max-width: 639px) { .cellview__rain > div:nth-child(n+3) { display: none; } .cellview__body { grid-template-columns: minmax(0, 1fr); grid-template-rows: 200px auto; } .cellview__map { border-right: 0; border-bottom: 1px solid var(--u-line); } .cellview__head { padding: var(--s-3) var(--s-4); } .cellview__id { display: none; } }
+
+/* the backtest panel (live HTML inside the results frame) */
+.hero--centred .hero__lead { color: var(--ink); }
+.bt { font-family: var(--font-text); color: var(--u-ink, var(--ink)); }
+.bt__head { display: flex; align-items: baseline; gap: var(--s-3); padding: var(--s-4) var(--s-5); border-bottom: 1px solid var(--u-line); font-size: 15px; }
+.bt__head span { margin-left: auto; font-size: 13px; color: var(--muted); }
+.bt__rows { list-style: none; margin: 0; padding: var(--s-3) var(--s-5) var(--s-4); }
+.bt__rows li { display: grid; grid-template-columns: 136px minmax(0, 1fr) 84px; align-items: center; gap: var(--s-4); min-height: 48px; }
+.bt__name { font-size: 14px; }
+.bt__bar { height: 10px; border-radius: 99px; background: color-mix(in oklab, var(--u-ink, var(--ink)) 8%, transparent); position: relative; overflow: hidden; }
+.bt__bar::before { content: ""; position: absolute; inset: 0 auto 0 0; width: calc(var(--k) * 100% / .5); border-radius: inherit; background: color-mix(in oklab, var(--action) 45%, transparent); }
+.bt__rows li.is-best .bt__bar::before { background: var(--action); }
+.bt__rows li.is-best .bt__name, .bt__rows li.is-best .bt__val { font-weight: 500; }
+.bt__val { font-family: var(--font-mono); font-size: 14px; text-align: right; }
+.bt__foot { display: flex; gap: var(--s-3); padding: var(--s-4) var(--s-5); border-top: 1px solid var(--u-line); font-size: 13px; color: var(--muted); }
+.bt__foot span + span { margin-left: auto; font-family: var(--font-mono); }
+@media (max-width: 639px) { .bt__rows li { grid-template-columns: 112px minmax(0, 1fr) 76px; gap: var(--s-3); } .bt__foot { flex-direction: column; gap: 4px; } .bt__foot span + span { margin-left: 0; } }
+.hero--centred .hero__window > .ly-piece > .ui-win { width: 100%; }   /* the window lays itself out for the width it gets (fragment meta), centred in its frame */
+.app__pane--list .ui-win__body { grid-template-columns: minmax(0, 1fr); }   /* the list pane has no sidebar */
+.bt__foot + .bt__head { border-top: 0; margin-top: var(--s-3); }
+.bt__bar--auc::before { width: calc(var(--k) * 100%); }
+
+/* ------------------------------------------------------------ "Contour" identity (D47)
+   Real elevation contours of the Sikkim pilot (Copernicus DEM, scripts/contours.py) drawn as a mask, so the colour is a
+   CSS gradient: teal where the eye lands, fading to nothing at the edges. Static on purpose (no decorative motion). */
+.hero, .footer.closing { position: relative; isolation: isolate; }
+.contours { position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  -webkit-mask: url("/landing/contours-sikkim.svg") no-repeat; mask: url("/landing/contours-sikkim.svg") no-repeat; }
+.contours--hero { -webkit-mask-position: 50% 22%; mask-position: 50% 22%; -webkit-mask-size: max(1500px, 115%) auto; mask-size: max(1500px, 115%) auto;
+  background: radial-gradient(55% 48% at 50% 30%, rgba(92, 195, 205, .42), rgba(92, 195, 205, .14) 55%, transparent 82%); }
+.contours--close { -webkit-mask-position: 50% 65%; mask-position: 50% 65%; -webkit-mask-size: max(1300px, 100%) auto; mask-size: max(1300px, 100%) auto;
+  background: radial-gradient(50% 60% at 50% 28%, rgba(92, 195, 205, .26), transparent 75%); }
+@media (max-width: 639px) { .contours--hero { -webkit-mask-size: 900px auto; mask-size: 900px auto; } }
+
+/* a faint top edge on lifted panels, like the app's cards */
+.ui-panel, .card, .frame { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .04), var(--u-shadow, none); }
+/* the cell view's Severe chip and over-threshold value: the app's chip red, readable on the dark ground */
+.cellview__rain .is-over dd:not(.cellview__p) { color: #f87171; }
+/* the kit's headline glyph reads as a second logo on the dark page; the nav already carries the ring mark */
+.hero .ly-mark { display: none; }

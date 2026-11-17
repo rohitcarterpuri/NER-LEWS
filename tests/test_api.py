@@ -45,7 +45,8 @@ def test_simulation_raises_risk_and_fires_deduplicated_alerts(client):
     r2 = client.post("/api/simulate", json={"target": "nh10", "mm_per_day": 200, "days": 3}, headers=H).json()
     assert r2["new_alerts"] == [], "same situation within cooldown must not re-alert"
     alerts = client.get("/api/alerts").json()
-    assert all(a["simulated"] == 1 for a in alerts[:3]) and "hi" in alerts[0]["messages"]
+    sim_ids = {a["id"] for a in r["new_alerts"]}       # real live data may also have raised (non-simulated) alerts
+    assert all(a["simulated"] == 1 for a in alerts if a["id"] in sim_ids) and "hi" in alerts[0]["messages"]
     conn = client.get("/api/connectivity").json()
     assert conn["edges_blocked"] > 0
     client.post("/api/simulate/reset", headers=H)

@@ -68,6 +68,7 @@ def test_fetch_live_writes_only_on_good_coverage(tmp_path, monkeypatch):
     assert d2["points"] == d["points"]                              # good file untouched by partial refresh
 
 
+@pytest.mark.needs_data
 def test_engine_uses_live_file(tmp_path, monkeypatch):
     """Engine prefers a fresh live file, exposes forecast + freshness, and raises risk for extreme live rain."""
     import backend.app.engine as E
@@ -84,6 +85,7 @@ def test_engine_uses_live_file(tmp_path, monkeypatch):
     eng.set_live()
     assert eng.scenario["mode"] == "live" and eng.scenario["stale"] is False
     assert eng.forecast is not None and eng.forecast["rain"].shape[0] == 3 and eng.projection is not None
+    assert len(eng.projection_days["S"]) == 3 and (eng.projection_days["S"][-1] == eng.projection["S"]).all()
     assert eng.results["S"]["level"].max() >= 2
 
     payload["fetched_at"] = (datetime.now() - timedelta(days=10)).isoformat(timespec="seconds")

@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from apscheduler.schedulers.background import BackgroundScheduler
 
-from . import db, alerts
+from . import db, alerts, realtime
 from . import live as live_feed
 from .auth import hash_pw, check_pw, make_token, current_user, require
 from .engine import Engine, PROC, ROOT, LEVELS, SIM_TARGETS
@@ -106,15 +106,41 @@ _recompute_lock = threading.Lock()
 
 
 def recompute_and_alert(reason: str):
-    """Serialised: scheduler ticks and API-triggered recomputes must not interleave."""
+    """Serialised: scheduler ticks and API-triggered recomputes must not interleave.
+    Bumps STATE['risk_version'] so the SSE stream pushes a 'risk' event to every open browser."""
     with _recompute_lock:
+        t0 = time.time()
         eng = STATE["engine"]; eng.compute()
         if "network" in STATE:
             STATE["network"].update()
-        simulated = eng.sim is not None or any(g["simulated"] for g in eng.gauges)
+        simulated = eng.is_simulated()
         new = alerts.evaluate(eng.districts, eng.scenario | {"reason": reason, "simulation": eng.sim}, simulated)
-        log.info("recompute (%s): %s new alerts", reason, len(new))
+        STATE["risk_event"] = {"version": STATE.get("risk_version", 0) + 1, "computed_at": eng.computed_at, "reason": reason,
+                               "simulated": simulated, "compute_ms": int((time.time() - t0) * 1000), "new_alerts": len(new),
+                               "level_counts": {g: [int((r["level"] == L).sum()) for L in range(4)] for g, r in eng.results.items()}}
+        STATE["risk_version"] = STATE["risk_event"]["version"]
+        log.info("recompute (%s): %s new alerts, %d ms", reason, len(new), STATE["risk_event"]["compute_ms"])
         return new
+
+
+def request_recompute(reason: str):
+    """Debounced recompute (sensor bursts); synchronous fallback before the worker exists."""
+    rc = STATE.get("recomputer")
+    if rc is None:
+        recompute_and_alert(reason)
+    else:
+        rc.request(reason)
+
+
+def _start_feed(sch, feed, fn, minutes, startup_delay_s=0):
+    sch.add_job(lambda: fn(STATE, recompute_and_alert), "interval", minutes=minutes, id=f"{feed}_refresh")
+    if not live_feed.due_at_startup(feed):
+        log.info("%s: cached data is younger than %s min, no startup fetch", feed, minutes)
+        return
+
+    def first():
+        time.sleep(startup_delay_s); fn(STATE, recompute_and_alert)
+    threading.Thread(target=first, daemon=True, name=f"{feed}-startup").start()
 
 
 @app.on_event("startup")
@@ -123,6 +149,9 @@ def startup():
     if not db.q("SELECT 1 FROM users LIMIT 1"):
         seed()
     t = time.time(); STATE["engine"] = Engine(); log.info("engine ready in %.1fs", time.time() - t)
+    n = realtime.restore_sensors(STATE["engine"])
+    if n:
+        log.info("restored %d real sensor readings from the last 24 h", n)
     try:
         from .network import Network
         t = time.time(); STATE["network"] = Network(STATE["engine"]); log.info("network ready in %.1fs", time.time() - t)
@@ -131,26 +160,30 @@ def startup():
     except Exception as e:  # network is optional for the core risk demo
         log.exception("road network unavailable: %s", e); STATE["network_error"] = str(e)
     recompute_and_alert("startup")
+    STATE["recomputer"] = realtime.Recomputer(recompute_and_alert, float(os.getenv("LEWS_DEBOUNCE_S", "0.3")))
+    STATE["sim_feed"] = realtime.SimFeed(STATE, request_recompute)
     sch = BackgroundScheduler(daemon=True)
     sch.add_job(scheduled_tick, "interval", seconds=int(os.getenv("LEWS_TICK_S", "120")), id="tick")
     if live_feed.ENABLED:
-        sch.add_job(lambda: live_feed.refresh_live(STATE, recompute_and_alert), "interval", minutes=live_feed.REFRESH_MIN,
-                    id="live_refresh")
-        threading.Thread(target=live_feed.refresh_live, args=(STATE, recompute_and_alert), daemon=True,
-                         name="live-refresh-startup").start()
+        _start_feed(sch, "weather", live_feed.refresh_live, live_feed.REFRESH_MIN)
+        _start_feed(sch, "nowcast", live_feed.refresh_nowcast, live_feed.NOWCAST_MIN, startup_delay_s=20)
+        if live_feed.imerg_enabled():
+            _start_feed(sch, "imerg", live_feed.refresh_imerg, live_feed.IMERG_MIN, startup_delay_s=5)
     sch.start(); STATE["scheduler"] = sch
 
 
+@app.on_event("shutdown")
+def shutdown():
+    for k in ("sim_feed", "recomputer"):
+        if STATE.get(k) is not None:
+            STATE.pop(k).close()
+    if STATE.get("scheduler") is not None and STATE["scheduler"].running:
+        STATE["scheduler"].shutdown(wait=False)
+
+
 def scheduled_tick():
-    """Periodic job: ingest simulated gauge feed (if enabled) and re-evaluate risk + alerts."""
+    """Periodic job: re-evaluate risk + alerts (sensor readings age out of their 24 h window, freshness changes)."""
     try:
-        if db.get_setting("sim_feed", False):
-            eng = STATE["engine"]
-            mm = float(db.get_setting("sim_feed_mm", 80))
-            for sid, (lo, la) in {"SIM-GAUGE-GANGTOK": (88.61, 27.33), "SIM-GAUGE-MANGAN": (88.53, 27.51)}.items():
-                db.x("INSERT INTO readings(sensor_id, sensor_type, lon, lat, value, unit, ts, received_at, simulated) "
-                     "VALUES(?,?,?,?,?,?,?,?,1)", (sid, "rain_mm_24h", lo, la, mm, "mm", datetime.now().isoformat(), datetime.now().isoformat()))
-                eng.add_gauge(lo, la, mm, sid, True)
         recompute_and_alert("scheduled tick")
         STATE["last_tick"] = datetime.now().isoformat(timespec="seconds")
     except Exception:
@@ -197,7 +230,11 @@ def health():
             "live_data": {"mode": eng.scenario["mode"] if eng else None, "as_of": eng.scenario.get("as_of") if eng else None,
                           "fetched_at": eng.scenario.get("fetched_at") if eng else None,
                           "age_hours": eng.scenario.get("age_hours") if eng else None,
-                          "refresh_every_min": live_feed.REFRESH_MIN if live_feed.ENABLED else None, **live_feed.STATUS},
+                          "refresh_every_min": live_feed.REFRESH_MIN if live_feed.ENABLED else None,
+                          "last_attempt": live_feed.FEEDS["weather"]["last_attempt"],
+                          "last_result": live_feed.FEEDS["weather"]["last_result"]},
+            "realtime": {"risk_version": STATE.get("risk_version", 0), "last_recompute": STATE.get("risk_event"),
+                         "debounced_recomputes": getattr(STATE.get("recomputer"), "runs", 0)},
             "uptime_s": int(time.time() - STATE["started"]), "sse_clients": STATE.get("sse_clients", 0), "last_tick": STATE.get("last_tick"),
             "network_error": STATE.get("network_error"),
             "counts": {t: db.q(f"SELECT COUNT(*) n FROM {t}", one=True)["n"] for t in ("alerts", "outbox", "reports", "readings", "users")}}
@@ -232,6 +269,9 @@ def risk(grid: str):
            "sus": [round(float(v), 3) for v in eng.grids[grid].sus_rank]}
     if eng.projection is not None:
         out["projected_level"] = eng.projection[grid].tolist()
+    if getattr(eng, "projection_days", None):
+        out["projected_levels"] = [lv.tolist() for lv in eng.projection_days[grid]]
+        out["forecast_days"] = list(eng.forecast["days"][-7:][:3]) if eng.forecast is not None else []
     return out
 
 
@@ -285,11 +325,6 @@ def replay(day: str = Body(..., embed=True), user=Depends(require("officer"))):
     return {"summary": STATE["engine"].summary(), "new_alerts": new}
 
 
-@app.post("/api/live/refresh")
-def live_refresh(user=Depends(require("officer"))):
-    """Fetch fresh Open-Meteo data now (takes ~3-4 min for all NER pixels because requests are paced)."""
-    res = live_feed.refresh_live(STATE, recompute_and_alert)
-    return {"result": res, "summary": STATE["engine"].summary()}
 
 
 @app.get("/api/districts/{name}/history")
@@ -383,8 +418,9 @@ SSE_MAX_S = int(os.getenv("LEWS_SSE_MAX_S", "300"))
 
 @app.get("/api/alerts/stream")
 async def alert_stream(request: Request, last_id: int | None = None, once: bool = False):
-    """Server-Sent Events: pushes each new alert as it is written (polls the DB every 2 s, so it also sees alerts
-    created by scheduler threads). Public, like GET /api/alerts. `once=1` returns after one poll (tests)."""
+    """Server-Sent Events: `alert` for each new alert row and `risk` whenever risk is recomputed (sensor reading,
+    feed refresh, simulation...). Checks every 1 s, so it also sees work done by scheduler threads.
+    Public, like GET /api/alerts. `once=1` returns after one poll (tests)."""
     hdr = request.headers.get("last-event-id")
     if last_id is None and hdr and hdr.isdigit():
         last_id = int(hdr)
@@ -404,18 +440,24 @@ async def alert_stream(request: Request, last_id: int | None = None, once: bool 
 
     async def _poll(t_end):
         nonlocal last_id
-        idle = 0
+        n = 0
+        risk_seen = STATE.get("risk_version", 0) - (1 if once else 0)   # once=1 (tests): report the latest recompute
         while time.time() < t_end:
-            rows = await run_in_threadpool(db.q, "SELECT * FROM alerts WHERE id > ? ORDER BY id", (last_id,))
-            for r in rows:
-                last_id = r["id"]
-                yield f"id: {r['id']}\nevent: alert\ndata: {json.dumps(_alert_row(r), ensure_ascii=False)}\n\n"
+            changed = STATE.get("risk_version", 0) > risk_seen and STATE.get("risk_event")
+            if changed or n % 4 == 0:      # in-memory version check every 0.25 s; DB query every 1 s or on change
+                rows = await run_in_threadpool(db.q, "SELECT * FROM alerts WHERE id > ? ORDER BY id", (last_id,))
+                for r in rows:             # alerts are written before the version bump -> they arrive first
+                    last_id = r["id"]
+                    yield f"id: {r['id']}\nevent: alert\ndata: {json.dumps(_alert_row(r), ensure_ascii=False)}\n\n"
+            if changed:
+                ev = STATE["risk_event"]; risk_seen = ev["version"]
+                yield f"event: risk\ndata: {json.dumps(ev)}\n\n"       # no `id:` -> Last-Event-ID stays the alert id
             if once or await request.is_disconnected():
                 break
-            idle += 1
-            if idle % 10 == 0:
+            n += 1
+            if n % 60 == 0:
                 yield ": keep-alive\n\n"
-            await asyncio.sleep(2)
+            await asyncio.sleep(0.25)
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
@@ -481,6 +523,57 @@ def connectivity():
     return _net().connectivity()
 
 
+@app.get("/api/roads/nearest")
+def road_nearest(lon: float, lat: float):
+    """Pilot road segment nearest to a map point (used to pick the segment for an officer road report)."""
+    e = _net().nearest_edge(lon, lat)
+    if e is None:
+        raise HTTPException(404, "no Sikkim-pilot road within 500 m of that point")
+    return e
+
+
+@app.get("/api/roads/overrides")
+def road_overrides():
+    """Active officer road reports (blocked / clear) with segment geometry. Ignored during a historical replay."""
+    n = _net()
+    return {"overrides": n.overrides_view(), "applied": STATE["engine"].scenario.get("mode") != "replay"}
+
+
+class RoadReport(BaseModel):
+    eid: int = Field(..., ge=0)
+    status: str = Field(..., pattern="^(blocked|clear)$")
+    reason: str = Field("", max_length=300)
+    hours: int = Field(24, ge=1, le=168, description="report expires after this many hours unless renewed")
+    simulated: bool = Field(True, description="manual entries default to simulated (test) like manual sensor posts (D39)")
+
+
+@app.post("/api/roads/overrides")
+def set_road_override(b: RoadReport, user=Depends(require("officer"))):
+    """Officer road report: 'blocked' (debris seen) blocks the segment regardless of the model; 'clear' (seen open)
+    lifts a model block and its Moderate-risk travel penalty. Rerouting and village priority update immediately."""
+    n = _net()
+    if b.eid >= len(n.edges):
+        raise HTTPException(404, "unknown road segment")
+    from datetime import timedelta
+    now = datetime.now()
+    db.x("INSERT INTO road_overrides(eid, status, reason, created_by, created_at, expires_at, simulated) VALUES(?,?,?,?,?,?,?) "
+         "ON CONFLICT(eid) DO UPDATE SET status=excluded.status, reason=excluded.reason, created_by=excluded.created_by, "
+         "created_at=excluded.created_at, expires_at=excluded.expires_at, simulated=excluded.simulated",
+         (b.eid, b.status, b.reason.strip(), user["username"], now.isoformat(timespec="seconds"),
+          (now + timedelta(hours=b.hours)).isoformat(timespec="seconds"), int(b.simulated)))
+    recompute_and_alert(f"road report by {user['username']}")
+    return {"segment": n.edge_info(b.eid), "connectivity": n.connectivity()}
+
+
+@app.delete("/api/roads/overrides/{eid}")
+def delete_road_override(eid: int, user=Depends(require("officer"))):
+    if not db.q("SELECT 1 FROM road_overrides WHERE eid=?", (eid,), one=True):
+        raise HTTPException(404, "no report for that segment")
+    db.x("DELETE FROM road_overrides WHERE eid=?", (eid,))
+    recompute_and_alert(f"road report removed by {user['username']}")
+    return {"ok": True, "connectivity": _net().connectivity()}
+
+
 @app.get("/api/route")
 def route(src: str = "Gangtok", dst: str = "Siliguri"):
     return _net().route(src, dst)
@@ -540,40 +633,131 @@ def upload(name: str):
     return FileResponse(p)
 
 
-# ------------------------------------------------------------------ generic sensor ingestion
+# ------------------------------------------------------------------ sensors (instant path) + real-time feeds
 class Reading(BaseModel):
-    sensor_id: str
-    sensor_type: str = Field(..., description="e.g. rain_mm_24h, soil_moisture, tilt_deg, piezometer_kpa")
-    lon: float
-    lat: float
+    sensor_id: str | None = Field(None, description="optional with X-Sensor-Key (taken from the registered sensor)")
+    sensor_type: str | None = Field(None, description="rain_mm_24h | rain_mm | soil_moisture | tilt_deg | piezometer_kpa | other")
+    lon: float | None = None
+    lat: float | None = None
     value: float
     unit: str = ""
-    ts: str | None = None
-    simulated: bool = True
+    ts: str | None = Field(None, description="ISO time of the measurement (default: now)")
+    simulated: bool | None = None
+
+
+class SensorReq(BaseModel):
+    sensor_id: str = Field(..., min_length=3, max_length=64, pattern=r"^[A-Za-z0-9_.:-]+$")
+    name: str = ""
+    sensor_type: str
+    lon: float
+    lat: float
+    simulated: bool = False
+
+
+@app.post("/api/sensors")
+def register_sensor(b: SensorReq, user=Depends(require("officer"))):
+    """Register (or re-key) a field sensor. The API key is returned ONCE; the device sends it as X-Sensor-Key."""
+    err = realtime.validate({"sensor_type": b.sensor_type, "value": 0, "lon": b.lon, "lat": b.lat})
+    if err and "value" not in err:
+        raise HTTPException(400, err)
+    key = realtime.register_sensor(b.sensor_id, b.name or b.sensor_id, b.sensor_type, b.lon, b.lat, b.simulated, user["username"])
+    return {"sensor_id": b.sensor_id, "api_key": key,
+            "usage": "POST /api/ingest/readings with header X-Sensor-Key and body [{\"value\": 12.5}]"}
+
+
+@app.get("/api/sensors")
+def list_sensors():
+    """Registered sensors + every sensor currently feeding the model (incl. simulated feed), with live values."""
+    eng = STATE["engine"]
+    live = {s["sensor_id"]: s for s in eng.active_sensors()}
+    reg = {r["sensor_id"]: {k: r[k] for k in ("sensor_id", "name", "sensor_type", "lon", "lat", "last_seen", "last_value")}
+           | {"simulated": bool(r["simulated"]), "registered": True} for r in db.q("SELECT * FROM sensors ORDER BY sensor_id")}
+    for sid, s in live.items():
+        reg.setdefault(sid, {"sensor_id": sid, "name": sid, "sensor_type": s["type"], "lon": s["lon"], "lat": s["lat"],
+                             "simulated": s["simulated"], "registered": False, "last_seen": s["last_ts"], "last_value": None})
+    for sid, r in reg.items():
+        s = live.get(sid)
+        r["in_model"] = s is not None and (eng.scenario["mode"].startswith("live") or s["simulated"])
+        r["current"] = None if s is None else {"kind": s["kind"], "value": s["value"], "last_ts": s["last_ts"]}
+    return {"sensors": list(reg.values()), "ttl_hours": realtime.SENSOR_TTL_H,
+            "types_in_model": sorted(realtime.RAIN_TYPES | realtime.SM_TYPES)}
 
 
 @app.post("/api/ingest/readings")
-def ingest(readings: list[Reading], user=Depends(require("officer"))):
-    eng = STATE["engine"]; used = 0
-    for r in readings:
-        db.x("INSERT INTO readings(sensor_id, sensor_type, lon, lat, value, unit, ts, received_at, simulated) VALUES(?,?,?,?,?,?,?,?,?)",
-             (r.sensor_id, r.sensor_type, r.lon, r.lat, r.value, r.unit, r.ts or datetime.now().isoformat(), datetime.now().isoformat(), int(r.simulated)))
-        if r.sensor_type == "rain_mm_24h":
-            eng.add_gauge(r.lon, r.lat, r.value, r.sensor_id, r.simulated); used += 1
-    new = recompute_and_alert("sensor ingest") if used else []
-    return {"stored": len(readings), "used_in_risk": used, "new_alerts": new,
-            "note": "only rain_mm_24h currently feeds the risk model; other types are stored for display"}
+def ingest(readings: list[Reading], request: Request):
+    """Sensor push. Auth: X-Sensor-Key (device; readings are bound to that sensor) or an officer/admin token.
+    Risk is recomputed within ~1 s (debounced) and pushed to browsers as an SSE `risk` event."""
+    if not readings or len(readings) > 1000:
+        raise HTTPException(400, "send 1-1000 readings")
+    sensor = realtime.sensor_for_key(request.headers.get("x-sensor-key"))
+    if sensor is None:
+        if request.headers.get("x-sensor-key"):
+            raise HTTPException(401, "invalid sensor key")
+        user = current_user(request.headers.get("authorization"))
+        if not user or user["role"] not in ("officer", "admin"):
+            raise HTTPException(401 if not user else 403, "sensor key or officer/admin login required")
+    rows = []
+    for i, r in enumerate(readings):
+        d = r.model_dump()
+        if sensor is not None:
+            if d["sensor_id"] not in (None, sensor["sensor_id"]):
+                raise HTTPException(403, f"reading {i}: key belongs to sensor {sensor['sensor_id']}")
+            d["sensor_id"] = sensor["sensor_id"]
+            for k in ("sensor_type", "lon", "lat"):
+                d[k] = d[k] if d[k] is not None else sensor[k]
+            d["simulated"] = bool(sensor["simulated"]) if d["simulated"] is None else d["simulated"] or bool(sensor["simulated"])
+        else:
+            d["simulated"] = True if d["simulated"] is None else d["simulated"]   # manual posts default to simulated
+        if not d["sensor_id"] or d["sensor_type"] is None or d["lon"] is None or d["lat"] is None:
+            raise HTTPException(400, f"reading {i}: sensor_id, sensor_type, lon, lat required")
+        err = realtime.validate(d)
+        if err:
+            raise HTTPException(400, f"reading {i}: {err}")
+        rows.append(d)
+    used = realtime.store_and_apply(STATE["engine"], rows)
+    if used:
+        request_recompute(f"sensor {rows[-1]['sensor_id']}")
+    return {"stored": len(rows), "used_in_risk": used, "recompute": "queued" if used else None,
+            "note": "rain_mm_24h, rain_mm and soil_moisture feed the risk model (live mode); other types are stored for display"}
 
 
 @app.get("/api/readings")
-def readings(limit: int = 100):
+def readings(limit: int = 100, sensor_id: str | None = None):
+    if sensor_id:
+        return db.q("SELECT * FROM readings WHERE sensor_id=? ORDER BY id DESC LIMIT ?", (sensor_id, limit))
     return db.q("SELECT * FROM readings ORDER BY id DESC LIMIT ?", (limit,))
 
 
 @app.post("/api/sim-feed")
-def sim_feed(enabled: bool = Body(..., embed=True), mm: float = Body(80, embed=True), user=Depends(require("officer"))):
-    db.set_setting("sim_feed", enabled); db.set_setting("sim_feed_mm", mm)
-    return {"sim_feed": enabled, "mm": mm}
+def sim_feed(enabled: bool = Body(..., embed=True), mm: float = Body(150, embed=True), user=Depends(require("officer"))):
+    db.set_setting("sim_feed", enabled); db.set_setting("sim_feed_mm", max(10.0, min(float(mm), 600.0)))
+    return {"sim_feed": enabled, "mm": mm, "every_s": realtime.SIM_FEED_S}
+
+
+@app.get("/api/realtime")
+def realtime_status():
+    """Freshness of every input: weather model refresh, hourly nowcast, IMERG satellite, sensors, last recompute."""
+    eng = STATE["engine"]; s = eng.summary()
+    return {"scenario": s["scenario"], "overlays": s["realtime"], "feeds": live_feed.feeds_status(),
+            "last_recompute": STATE.get("risk_event"), "risk_version": STATE.get("risk_version", 0),
+            "sim_feed": bool(db.get_setting("sim_feed", False)), "sim_feed_every_s": realtime.SIM_FEED_S}
+
+
+@app.post("/api/realtime/refresh/{feed}")
+def realtime_refresh(feed: str, user=Depends(require("officer"))):
+    """Run one feed now in the background (weather ~3-4 min, nowcast ~30 s, IMERG ~1 min first time).
+    `all`: weather then nowcast in order, IMERG (if configured) in parallel; feeds already running are skipped."""
+    if feed == "all":
+        r = live_feed.refresh_all(STATE, recompute_and_alert)
+        return {"started": bool(r["started"]), "feeds": r["started"], "skipped": r["skipped"],
+                "detail": None if r["started"] else "all feeds are already refreshing"}
+    fn = {"weather": live_feed.refresh_live, "nowcast": live_feed.refresh_nowcast, "imerg": live_feed.refresh_imerg}.get(feed)
+    if fn is None:
+        raise HTTPException(404, "feed must be weather | nowcast | imerg | all")
+    if live_feed.FEEDS[feed]["lock"].locked():
+        return {"started": False, "detail": f"{feed} refresh already running"}
+    threading.Thread(target=fn, args=(STATE, recompute_and_alert), daemon=True, name=f"{feed}-manual").start()
+    return {"started": True}
 
 
 # ------------------------------------------------------------------ demo
@@ -593,7 +777,10 @@ if DIST.exists():
 
     @app.get("/{path:path}")
     def spa(path: str):
+        """/ is the project page; /app/... is the dashboard PWA (its client-side routes fall back to app/index.html)."""
         f = (DIST / path).resolve()
         if path and f.is_file() and DIST.resolve() in f.parents:
             return FileResponse(f)
+        if path == "app" or path.startswith("app/"):
+            return FileResponse(DIST / "app" / "index.html")
         return FileResponse(DIST / "index.html")

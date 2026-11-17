@@ -13,3 +13,17 @@ data/processed/imd_ner.npz
 data/processed/osm/
 data/processed/*.gpkg
 data/uploads/
+
+# taste-skill working files (screenshots, browser profiles); the deal histories stay tracked
+frontend/.taste-skill/shots/
+frontend/.taste-skill/chrome-*/
+frontend/.taste-skill/*.png
+
+# rewritten by every live refresh
+data/processed/openmeteo_ner_live.json
+data/processed/openmeteo_ner_nowcast.json
+data/processed/imerg_ner_24h.json
+data/.secret
+
+# design-gate tool output (screenshots, history): local only
+frontend/.taste-skill/

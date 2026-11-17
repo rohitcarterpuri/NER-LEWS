@@ -1,4 +1,5 @@
-"""SQLite storage for transactional data (users, alerts, outbox, field reports, sensor readings, settings)."""
+"""SQLite storage for transactional data (users, alerts, outbox, field reports, sensor readings, settings,
+officer road reports)."""
 import json, sqlite3, threading
 from pathlib import Path
 
@@ -26,6 +27,11 @@ CREATE TABLE IF NOT EXISTS risk_snapshots (id INTEGER PRIMARY KEY, ts TEXT, dist
     max_score REAL, n_high INTEGER, source TEXT);
 CREATE INDEX IF NOT EXISTS ix_snap_district_ts ON risk_snapshots(district, ts);
 CREATE INDEX IF NOT EXISTS ix_alerts_district ON alerts(district, id);
+CREATE TABLE IF NOT EXISTS sensors (sensor_id TEXT PRIMARY KEY, name TEXT, sensor_type TEXT, lon REAL, lat REAL,
+    key_hash TEXT UNIQUE, simulated INTEGER, created_by TEXT, created_at TEXT, last_seen TEXT, last_value REAL);
+CREATE INDEX IF NOT EXISTS ix_readings_received ON readings(received_at);
+CREATE TABLE IF NOT EXISTS road_overrides (eid INTEGER PRIMARY KEY, status TEXT, reason TEXT, created_by TEXT,
+    created_at TEXT, expires_at TEXT, simulated INTEGER);
 """
 
 _conn = None
@@ -75,11 +81,13 @@ def set_setting(key, value):
 
 
 def reset(close=True):
-    """Drop all transactional data (used by demo reset / seed)."""
-    global _conn
+    """Drop all transactional data (used by demo reset / seed).
+    Drops the tables inside the file rather than deleting it: on Windows a file another process has open
+    (a second server, a DB browser) cannot be deleted, which made demo reset fail with WinError 32."""
     with _lock:
-        if _conn is not None:
-            _conn.close(); _conn = None
-        if DB_PATH.exists():
-            DB_PATH.unlink()
-    conn()
+        c = conn()
+        tables = [r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
+        for t in tables:
+            c.execute(f'DROP TABLE IF EXISTS "{t}"')
+        c.commit()
+        c.executescript(SCHEMA); _migrate(c)

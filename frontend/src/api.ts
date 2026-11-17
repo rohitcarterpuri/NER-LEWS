@@ -3,7 +3,7 @@ import { get, set, del, keys } from 'idb-keyval'
 
 export const LEVELS = ['Low', 'Moderate', 'High', 'Severe']
 // Status palette (always paired with a text label in the UI)
-export const LEVEL_COLORS = ['#0ca30c', '#fab219', '#ec835a', '#d03b3b']
+export { LEVEL_FILL as LEVEL_COLORS } from './theme'
 
 let token: string | null = null
 try { token = localStorage.getItem('lews_token') } catch { /* storage blocked */ }

@@ -1,12 +1,19 @@
-"""Sikkim pilot: road risk flags, rerouting, district HQ connectivity and village emergency prioritisation."""
+"""Sikkim pilot: road risk flags, rerouting, district HQ connectivity and village emergency prioritisation.
+Officers can override the model for a road segment ('blocked' = debris seen, 'clear' = seen open); see
+DECISIONS.md D45."""
 from __future__ import annotations
 import json
+from datetime import datetime
 import numpy as np, pandas as pd, geopandas as gpd, networkx as nx
 from scipy.spatial import cKDTree
+from shapely.geometry import Point
 from .engine import PROC, LEVELS
+from . import db
 
 SRES, SLON0, SLAT0 = 0.02, 88.0, 26.85     # Sikkim grid origin/resolution (pipeline/common.py)
 BLOCK_LEVEL = 2                            # edges in High/Severe cells are treated as blocked
+OVERRIDE_STATUSES = ("blocked", "clear")
+NEAREST_MAX_M = 500                        # a map pick further than this from any pilot road is rejected
 _s = lambda v: None if v is None or (isinstance(v, float) and np.isnan(v)) else v
 POP_DEFAULT = {"city": 50000, "town": 8000, "suburb": 3000, "village": 600, "hamlet": 120}
 
@@ -71,15 +78,33 @@ class Network:
             out[n] = (lengths.get(h["node"]), paths.get(h["node"]))
         return out
 
+    def load_overrides(self):
+        """Active officer road reports. They describe the road *now*, so a historical replay ignores them
+        (same rule as real sensor readings, D39)."""
+        if self.eng.scenario.get("mode") == "replay":
+            return {}
+        now = datetime.now().isoformat(timespec="seconds")
+        rows = db.q("SELECT * FROM road_overrides WHERE expires_at > ? ORDER BY created_at", (now,))
+        return {int(r["eid"]): r for r in rows if 0 <= int(r["eid"]) < len(self.edges)}
+
     def update(self):
         lev = self.eng.results["S"]["level"]
         self.edge_level = np.array([max((lev[c] for c in cells), default=0) for cells in self.edge_cells])
-        blocked = {(r.u, r.v) for r, l in zip(self.edges.itertuples(), self.edge_level) if l >= BLOCK_LEVEL}
+        self.overrides = self.load_overrides()
+        uv = lambda e: (self.edges.u.iat[e], self.edges.v.iat[e])
+        cleared = {uv(e) for e, o in self.overrides.items() if o["status"] == "clear"}
+        cleared |= {(b, a) for a, b in cleared}
+        reported = {uv(e) for e, o in self.overrides.items() if o["status"] == "blocked"}
+        model = {(r.u, r.v) for r, l in zip(self.edges.itertuples(), self.edge_level) if l >= BLOCK_LEVEL}
+        # final rule: reported blocked, or model-blocked and not reported clear
+        self.edge_blocked = np.array([((r.u, r.v) in reported) or (l >= BLOCK_LEVEL and (r.u, r.v) not in cleared)
+                                      for r, l in zip(self.edges.itertuples(), self.edge_level)])
+        blocked = reported | (model - cleared)
         H = self.G.copy()
         H.remove_edges_from([(u, v) for u, v in blocked if H.has_edge(u, v)])
-        # moderate-risk edges get a 50 % travel penalty
+        # moderate-risk edges get a 50 % travel penalty, unless an officer has reported the segment open
         for u, v, d in H.edges(data=True):
-            d["w"] = d["length"] * (1.5 if self.edge_level[d["eid"]] == 1 else 1.0)
+            d["w"] = d["length"] * (1.5 if self.edge_level[d["eid"]] == 1 and (u, v) not in cleared else 1.0)
         self.H = H
         gw = self.hubs[self.gateway]["node"]
         lengths, paths = nx.single_source_dijkstra(H, gw, weight="w")
@@ -136,15 +161,41 @@ class Network:
         path.write_text(json.dumps({"type": "FeatureCollection", "features": feats}, separators=(",", ":")))
 
     def roads_levels(self):
-        return {"level": self.edge_level.tolist(), "block_level": BLOCK_LEVEL}
+        return {"level": self.edge_level.tolist(), "block_level": BLOCK_LEVEL, "overrides": self.overrides_view()}
+
+    def edge_info(self, eid):
+        r = self.edges.iloc[eid]
+        mid = r.geometry.interpolate(0.5, normalized=True)
+        return {"eid": int(eid), "name": _s(r["name"]), "ref": _s(r["ref"]), "highway": _s(r["highway"]),
+                "length_m": round(float(r.length_m)), "lon": round(mid.x, 5), "lat": round(mid.y, 5),
+                "model_level": int(self.edge_level[eid]), "model_blocked": bool(self.edge_level[eid] >= BLOCK_LEVEL),
+                "geometry": {"type": "LineString", "coordinates": [[round(x, 5), round(y, 5)] for x, y in r.geometry.coords]}}
+
+    def overrides_view(self):
+        return [self.edge_info(e) | {k: o[k] for k in ("status", "reason", "created_by", "created_at", "expires_at")}
+                | {"simulated": bool(o["simulated"])} for e, o in self.overrides.items()]
+
+    def nearest_edge(self, lon, lat):
+        """Pilot road segment nearest to a map pick (for officer road reports); None if > NEAREST_MAX_M away."""
+        idx, dist = self.edges.sindex.nearest(Point(lon, lat), return_all=False, return_distance=True)
+        eid = int(idx[1][0])
+        d_m = float(dist[0]) * 111_000 * max(np.cos(np.radians(lat)), 0.5)   # degrees -> metres (approximate)
+        if d_m > NEAREST_MAX_M:
+            return None
+        o = self.overrides.get(eid)
+        return self.edge_info(eid) | {"distance_m": round(d_m), "override": None if o is None else o["status"]}
 
     def roads_geojson(self, min_level=0):
         feats = []
-        for r, l in zip(self.edges.itertuples(), self.edge_level):
-            if l < min_level:
+        for r, l, b in zip(self.edges.itertuples(), self.edge_level, self.edge_blocked):
+            o = self.overrides.get(r.Index)
+            if l < min_level and not b and o is None:
                 continue
-            feats.append({"type": "Feature", "properties": {"eid": r.Index, "level": int(l), "blocked": bool(l >= BLOCK_LEVEL),
-                                                            "name": _s(r.name), "ref": _s(r.ref), "highway": _s(r.highway)},
+            feats.append({"type": "Feature", "properties": {"eid": r.Index, "level": int(l), "blocked": bool(b),
+                                                            "name": _s(r.name), "ref": _s(r.ref), "highway": _s(r.highway),
+                                                            "officer_report": None if o is None else o["status"],
+                                                            "officer_report_reason": None if o is None else o["reason"],
+                                                            "officer_report_simulated": None if o is None else bool(o["simulated"])},
                           "geometry": {"type": "LineString", "coordinates": [[round(x, 5), round(y, 5)] for x, y in r.geometry.coords]}})
         return {"type": "FeatureCollection", "features": feats}
 
@@ -160,10 +211,14 @@ class Network:
                        {"lon": self.hubs[n]["lon"], "lat": self.hubs[n]["lat"],
                         "base_route": self._path_geom(c["base_path"]),
                         "current_route": self._path_geom(c["current_path"]) if c["status"] in ("DETOUR",) else None})
-        n_blocked = int((self.edge_level >= BLOCK_LEVEL).sum())
-        km_blocked = float(self.edges.length_m.values[self.edge_level >= BLOCK_LEVEL].sum() / 1000)
+        n_blocked = int(self.edge_blocked.sum())
+        km_blocked = float(self.edges.length_m.values[self.edge_blocked].sum() / 1000)
+        st = [o["status"] for o in self.overrides.values()]
         return {"gateway": self.gateway, "hubs": out, "edges_blocked": n_blocked, "km_blocked": round(km_blocked, 1),
-                "edges_total": len(self.edges), "rule": f"edge blocked if any cell it crosses is {LEVELS[BLOCK_LEVEL]} or above"}
+                "edges_total": len(self.edges), "reported_blocked": st.count("blocked"), "reported_clear": st.count("clear"),
+                "reports_simulated": any(o["simulated"] for o in self.overrides.values()),
+                "rule": f"edge blocked if any cell it crosses is {LEVELS[BLOCK_LEVEL]} or above, unless an officer reported it "
+                        "open; an officer report of debris blocks it regardless of the model"}
 
     def priority_table(self, limit=50):
         cols = ["name", "place", "district", "pop", "pop_estimated", "risk_score", "risk_level", "cut_off", "access_loss", "detour_pct",

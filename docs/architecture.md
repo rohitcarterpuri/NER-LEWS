@@ -171,5 +171,8 @@ erDiagram
 | GET | `/api/villages/priority` | – | ranked settlements |
 | POST | `/api/reports` | citizen | field report (multipart, idempotent on `client_uuid`) |
 | POST | `/api/reports/{id}/review` | admin | approve / reject |
-| POST | `/api/ingest/readings` | officer | generic sensor readings |
+| POST | `/api/ingest/readings` | sensor key or officer | sensor readings (instant recompute + SSE push) |
+| POST | `/api/sensors` | officer | register a sensor, returns its key once |
+| GET | `/api/sensors` | public | sensors with current values |
+| GET | `/api/realtime` | public | freshness of every real-time input |
 | POST | `/api/demo/reset` | admin | reset demo state |

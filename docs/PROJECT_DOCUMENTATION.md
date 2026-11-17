@@ -24,13 +24,16 @@
 |---|---|---|
 | Landslide susceptibility | XGBoost on 18 terrain, land-cover and rain-climatology features; spatial block CV | [V] `ml/train_susceptibility.py` |
 | Rain-triggered dynamic risk | Percentile of 1/3/7/14-day rain vs the pixel's own IMD 2005–2024 history × √susceptibility × soil factor | [V] `ml/risk.py` |
-| **Live predictions** | Open-Meteo forecast API (past 13 days + today + 3-day forecast), refreshed every 3 h. Gives "now" and "+3 days" | [V] code + offline tests. [U] Not yet observed end-to-end against the real API: the free daily quota was exhausted on 2026-11-15 |
+| **Live predictions** | Open-Meteo forecast API (past 13 days + today + 3-day forecast), every 6 h, plus an hourly nowcast (0.5° subsample) for today's rain | [V] observed against the real API on 2026-11-16 (565/565 and 141/141 points) |
+| **Real-time sensors** | Registered gauges / soil probes push readings with a per-device key; debounced recompute; SSE `risk` push | [V] measured 0.8-0.9 s reading → browser on the dev laptop (`backend/app/realtime.py`) |
+| **Satellite rain** | NASA GPM IMERG Early (half-hourly, ~4-5 h latency), last 24 h as a floor for today | [V] observed end-to-end on 2026-11-16: 48/48 half-hours, 565/565 pixels, 4.6 h latency; first fetch ~8 min, later ones only fetch new half-hours |
 | Alerts | District threshold → 6-language templates. De-dup, 6 h cooldown, escalation, all-clear. Mock SMS outbox; in-app feed with **SSE push** and browser notifications | [V] `backend/app/alerts.py`, `/api/alerts/stream` |
 | Roads | Segments in High/Severe cells are blocked; NetworkX reroutes district HQs to the Siliguri gateway | [V] `backend/app/network.py` |
+| Officer road reports | Officer marks a segment blocked (debris) or open; overrides the model for routing and village priority; expires; ignored in replay; `simulated` by default for manual entries | [V] `network.load_overrides`, `/api/roads/overrides`, `tests/test_roads.py`, browser-checked |
 | Emergency priority | max(landslide risk, access loss) × population × hospital remoteness | [V] `network._prioritise` |
 | Field reports | PWA with IndexedDB offline queue; idempotent sync on `client_uuid`; admin approval | [V] browser-tested (`scripts/cdp.py`) |
 | GIS exports | GeoJSON/CSV for the risk grids, districts, village priority and blocked roads, each carrying a `simulated` flag | [V] `backend/app/exports.py` |
-| History | 534 NASA GLC events (2007–2016) as a map layer; replay of any date 2005–2025 with real IMD rain | [V] |
+| History | 534 NASA GLC events (2007–2016) as a map layer; replay of any date 2005–2025 with real IMD rain. Event explorer: all 112 Sikkim-pilot backtest events with HIT/miss, filters, one-click replay, replayed day's events ringed on the map | [V] |
 | Risk at my location | GPS or map click → nearest cell → level + advice in the chosen language | [V] `/api/point` |
 | Demo | `make demo`, seeded users, reset, guided walkthrough, health panel; fully offline after first load | [V] |
 
@@ -41,8 +44,9 @@
   - Static geodata (grids, features, susceptibility, road graph) lives **in memory**, loaded from `data/processed`.
   - Transactional data (users, alerts, outbox, reports, readings, settings, risk snapshots) lives in **SQLite** (`data/app.db`) [V].
 - **Background jobs** (APScheduler):
-  - `tick`: every `LEWS_TICK_S` seconds (60 in demo). Runs the simulated gauge feed when enabled, then recomputes risk and alerts.
-  - `live_refresh`: every `LEWS_LIVE_REFRESH_MIN` minutes (default 180), plus once at startup in a thread [V].
+  - `tick`: every `LEWS_TICK_S` seconds (60 in demo). Recomputes risk and alerts (sensor readings age out after 24 h).
+  - `weather_refresh` (`LEWS_LIVE_REFRESH_MIN`, default 360), `nowcast_refresh` (`LEWS_NOWCAST_MIN`, 60), `imerg_refresh` (`LEWS_IMERG_MIN`, 30, only with Earthdata credentials). Each also runs once at startup unless its cached file is younger than its interval [V].
+  - `recompute-worker` thread: coalesces sensor-triggered recomputes (`LEWS_DEBOUNCE_S`, 0.3 s); `sim-feed` thread: simulated storm feed every `LEWS_SIM_FEED_S` (5 s) when switched on [V].
 - **Concurrency:** all recomputation runs under one lock (`recompute_and_alert`), so scheduler ticks and API-triggered simulations cannot interleave [V].
 - **Frontend:** React + MapLibre (all layers are local files, no tile server) + MUI. The service worker caches the shell, basemap and API GETs; streams and exports are excluded from caching [V].
 - **Diagrams:** [architecture.md](architecture.md).
@@ -56,11 +60,15 @@
 | Copernicus DEM GLO-90 | Slope, relief, curvature, aspect, TWI | AWS open bucket | static [V] |
 | ESA WorldCover 2021 | Land-cover fractions | AWS open COG | static [V] |
 | OpenStreetMap (Geofabrik NE-zone + eastern-zone) | Roads, settlements, hospitals, districts | open PBF | snapshot 2026-11-15 [V] |
-| Open-Meteo forecast API | **Live** rain + soil moisture + 3-day forecast | no key, free daily quota | every 3 h when reachable [V] |
+| Open-Meteo forecast API | **Live** rain + soil moisture + 3-day forecast; hourly nowcast | no key, free 10 000 calls/day (budgeted) | every 6 h (all pixels) + hourly (subsample) [V] |
+| NASA GPM IMERG Early V07 (GES DISC) | Observed satellite rain, last 24 h | free Earthdata login | half-hourly, ~4-5 h latency [V] |
+| Field sensors | Rain gauges, soil moisture (tilt/piezometer stored only) | per-device API key | push, ~1 s [V] |
 | Open-Meteo archive (ERA5) | Fallback "recent" snapshot; backtest soil moisture | no key | snapshot to 2026-11-09 [V] |
 
 **Source order for "now"** (`engine.set_live`) [V]:
-1. Live file, if it is ≤ 7 days old (shown as STALE when older than 6 h).
+1. Live file, if it is ≤ 7 days old (shown as STALE when older than 6 h). In this mode, today's rain is then
+   updated by the hourly nowcast (if newer than the live file), floored by IMERG's last 24 h (if ≤ 30 h old),
+   and by rain sensors within 20 km.
 2. ERA5 snapshot.
 3. Labelled IMD 2025 proxy.
 
@@ -81,7 +89,7 @@ The header chip always states which source is in use and how old it is.
 - An all-clear is logged once when the level drops.
 - Status lifecycle: active → acknowledged (officer) → resolved (admin).
 
-**Roads:** an edge is blocked if any cell it crosses is High or above. Moderate cells add a 50% travel penalty.
+**Roads:** an edge is blocked if any cell it crosses is High or above. Moderate cells add a 50% travel penalty. An active officer report overrides this: *blocked* always blocks; *open* removes the block and the penalty (DECISIONS D45).
 
 **Labelling:** simulated data is flagged `simulated` everywhere — API, alerts, SMS text, exports and UI.
 
@@ -99,7 +107,7 @@ The header chip always states which source is in use and how old it is.
 
 ## 6. Testing [V]
 
-`.\make test` runs **23 tests** in 4 files:
+`.\make test` runs **49 tests** in 6 files:
 
 | File | Covers |
 |---|---|
@@ -107,6 +115,8 @@ The header chip always states which source is in use and how old it is.
 | `test_api.py` | Roles, simulate → alert flow, offline-report idempotency, sensor ingest |
 | `test_live.py` | Live payload parsing; failed or partial refresh never overwrites good data; engine prefers fresh live data and ignores data older than 7 days. All offline, with faked API responses |
 | `test_api_extras.py` | Exports and the simulated flag, SSE stream, resolve permissions, login throttle, risk-at-point, event layers, security headers, body limit |
+| `test_realtime.py` | Sensor-key ingest → instant recompute, rain/soil-moisture sensor rules and expiry, sensors ignored in replay, manual posts default to simulated, simulated storm feed, hourly nowcast and IMERG overlays (parsing, call budget, credentials, retries), realtime status, JWT secret persistence |
+| `test_roads.py` | Officer road reports: nearest segment, blocked report reroutes, open report lifts a model block, permissions, replay ignores reports, expiry |
 
 Browser checks, using `scripts/cdp.py` and `scripts/ui_smoke.ps1` in headless Chrome:
 - the offline queue syncs on reconnect
@@ -118,7 +128,7 @@ Browser checks, using `scripts/cdp.py` and `scripts/ui_smoke.ps1` in headless Ch
 
 | Symptom | Cause → fix |
 |---|---|
-| Header shows `ERA5 · data to …` or `STALE` | Live refresh is failing. Check System → Health. The usual cause is the Open-Meteo daily quota or no internet. It retries every 3 h; officers can also use Simulate → "Refresh live data now". |
+| Header shows `ERA5 · data to …` or `STALE` | Live refresh is failing. Check System → Health. The usual cause is the Open-Meteo daily quota or no internet. The full refresh retries every 6 h and the nowcast every hour; officers can also press Refresh in the Live tab. |
 | "+3 day forecast" toggle disabled | No live forecast cached yet (same cause as above). |
 | No push alerts | Behind a proxy that buffers SSE. The app falls back to 20 s polling automatically. |
 | Map blank after a rebuild | Stale service worker: hard-reload (Ctrl+Shift+R). |

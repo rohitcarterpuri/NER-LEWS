@@ -11,7 +11,7 @@ Runs **fully offline** on one laptop after a one-time data download.
 Open PowerShell in this folder:
 
 ```powershell
-.\make demo          # starts everything -> open http://localhost:8000
+.\make demo          # starts everything -> project page http://localhost:8000, live map http://localhost:8000/app/
 ```
 
 Log in with a seeded demo account: `admin / admin123`, `officer / officer123`, `citizen / citizen123`.
@@ -58,13 +58,30 @@ docs/       results (metrics + plots), demo script, report material
 tests/      pytest: risk logic, alert dedup, routing, offline-sync idempotency, API flow
 ```
 
-## Live predictions
+## Real-time predictions
 
-When the laptop is online, the server pulls fresh rain, soil moisture and a 3-day forecast from Open-Meteo every
-3 hours (no API key) and recomputes risk + alerts. The header chip shows the data source and age
-(`LIVE · updated 2 h ago`, `STALE`, `ERA5 · data to …`, `OFFLINE PROXY`). Officers can force a refresh in
-Simulate → "Refresh live data now". Offline, the last good data is used and clearly labelled.
-Settings: `LEWS_LIVE=0` disables refresh; `LEWS_LIVE_REFRESH_MIN` sets the interval.
+Risk is recomputed the moment any input changes and pushed to every open browser over Server-Sent Events
+(`risk` + `alert` events on `/api/alerts/stream`): no reload, no polling. Four inputs, fastest first:
+
+| Input | Latency | Interval | Notes |
+|---|---|---|---|
+| **Field sensors** (rain gauges, soil-moisture probes) | ~0.8 s reading → browser (measured) | push | `POST /api/ingest/readings` with a per-device key |
+| **Hourly nowcast** (Open-Meteo hourly rain, 0.5° subsample, ~141 points) | model analysis, hourly | `LEWS_NOWCAST_MIN` = 60 | updates *today's* rain everywhere |
+| **Satellite** (NASA GPM IMERG Early, observed) | ~4-5 h behind real time | `LEWS_IMERG_MIN` = 30 | last-24 h total is a *floor* for today's rain; needs Earthdata login |
+| **Weather model, full** (Open-Meteo, all 565 pixels) | model analysis + 3-day forecast | `LEWS_LIVE_REFRESH_MIN` = 360 | 14-day history, soil moisture, forecast |
+
+The **Live** tab shows the freshness of each input, the sensors, and lets officers refresh a feed now. The header
+chip names the freshest real source (`LIVE · hourly nowcast 12 min ago · 3 sensors`). Offline or rate-limited,
+the last good data is used and labelled; a restart does not re-fetch data younger than the feed interval.
+Open-Meteo's free tier allows 10 000 calls/day: a shared budget (`LEWS_OM_DAILY_BUDGET`, default 9000 estimated
+units) skips a refresh rather than exceed it. `LEWS_LIVE=0` turns all feeds off.
+
+**Satellite rain (optional):** create a free NASA Earthdata account, approve the "NASA GESDISC DATA ARCHIVE"
+application in your profile, then set `EARTHDATA_USERNAME` / `EARTHDATA_PASSWORD` (or a `~/.netrc` entry for
+`urs.earthdata.nasa.gov`). Test with `.venv\Scripts\python pipeline\fetch_imerg.py`.
+
+**Demo:** Live tab → *Start simulated storm*: three simulated gauges + one soil probe report every 5 s and climb to
+the chosen peak in ~50 s; the map, district levels, roads and alerts update by themselves. All labelled SIMULATED.
 
 ## Exports and API docs
 
@@ -72,10 +89,21 @@ System tab → Downloads: risk grids (GeoJSON/CSV), districts, village priority,
 whether a simulation was active. The full API list is generated from code: [docs/api/endpoints.md](docs/api/endpoints.md)
 (`.venv\Scripts\python scripts\export_openapi.py`). Overall documentation: [docs/PROJECT_DOCUMENTATION.md](docs/PROJECT_DOCUMENTATION.md).
 
-## Generic sensor ingestion
+## Field sensors
 
+Register a device (officer; Live tab or API) - the key is shown **once** and stored hashed:
 ```http
-POST /api/ingest/readings   (officer/admin token)
-[{"sensor_id": "RG-01", "sensor_type": "rain_mm_24h", "lon": 88.61, "lat": 27.33, "value": 85, "unit": "mm", "simulated": false}]
+POST /api/sensors            {"sensor_id": "RG-GANGTOK-1", "sensor_type": "rain_mm", "lon": 88.61, "lat": 27.33}
+-> {"api_key": "lews_..."}
+POST /api/ingest/readings    X-Sensor-Key: lews_...
+[{"value": 12.5}]                                  (optional: "ts": "2026-11-16T15:20:00+05:30")
 ```
-`rain_mm_24h` feeds the risk model directly; other types (soil_moisture, tilt_deg, piezometer_kpa) are stored and listed.
+| `sensor_type` | Meaning | In the risk model |
+|---|---|---|
+| `rain_mm` | mm since the previous report (tipping bucket); summed over the last 24 h | today's rain ≥ value, full within 10 km, 0 at 20 km |
+| `rain_mm_24h` | rolling 24 h total reported by the gauge | same |
+| `soil_moisture` | m³/m³ (values > 1 read as %) | replaces model saturation, full within 5 km, 0 at 10 km |
+| `tilt_deg`, `piezometer_kpa`, `other` | stored and shown | no (no validated thresholds) |
+
+Readings expire after 24 h; real readings are replayed from the DB after a restart; real sensors are ignored
+during a historical replay. Officers may also post with their login token (readings then default to `simulated`).
